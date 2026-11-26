@@ -4,7 +4,7 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ScrollToPlugin } from 'gsap/ScrollToPlugin';
-import { certifications, email, projects, skillGroups, timeline, type Project, type ProjectStatus, type SkillItem } from './data';
+import { certifications, email, projects, skillGroups, timeline, type CertificationItem, type Project, type ProjectStatus, type SkillItem } from './data';
 import { ErrorBoundary, NotFoundScreen, parseRoute } from './errors';
 import type { RouteState } from './errors';
 import {
@@ -448,8 +448,8 @@ function App() {
     setResumeState('preparing');
     notify('Resume downloading');
     const link = document.createElement('a');
-    link.href = '/john-eduard-de-villa-resume.pdf';
-    link.download = 'john-eduard-de-villa-resume.pdf';
+    link.href = '/resume/Joed_De_Villa_Resume.pdf';
+    link.download = 'Joed_De_Villa_Resume.pdf';
     link.click();
     window.setTimeout(() => setResumeState('saved'), 700);
     window.setTimeout(() => setResumeState('idle'), 3200);
@@ -1804,7 +1804,7 @@ function TimelineSection({ scrollToSection, sectionRef, viewportRef, trackRef }:
 }
 
 function CertificationsSection() {
-  const [activeCert, setActiveCert] = useState<{ issuer: string; label: string; image: string; issued?: string } | null>(null);
+  const [activeCert, setActiveCert] = useState<(CertificationItem & { issuer: string }) | null>(null);
 
   useEffect(() => {
     if (!activeCert) return undefined;
@@ -1815,11 +1815,50 @@ function CertificationsSection() {
     return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prevOverflow; };
   }, [activeCert]);
 
-  return <><section className="ink-section certifications-section" id="certifications" aria-labelledby="certifications-title"><div className="container"><div className="section-heading-row"><h2 id="certifications-title">Industry<br /><em>credentials</em></h2></div><div className="certification-grid">{certifications.map((certification) => <article className="certification-card" key={certification.issuer}><h3>{certification.issuer}</h3><ul>{certification.items.map((item) => <li key={item.label}><button type="button" className="cert-item-button" onClick={() => setActiveCert({ issuer: certification.issuer, label: item.label, image: item.image, issued: item.issued })} aria-haspopup="dialog"><span aria-hidden="true">↳</span>{item.label}</button></li>)}</ul><div className="certification-seal" aria-hidden="true">VERIFIED<br />FIELD<br />SIGNAL</div></article>)}</div></div></section>
-  {activeCert && <CertModal cert={activeCert} close={() => setActiveCert(null)} />}</>;
+  return (
+    <>
+      <section className="ink-section certifications-section" id="certifications" aria-labelledby="certifications-title">
+        <div className="container">
+          <div className="section-heading-row"><h2 id="certifications-title">Industry<br /><em>credentials</em></h2></div>
+          <div className="certification-grid">
+            {certifications.map((certification) => (
+              <article className="certification-card" key={certification.issuer}>
+                <h3>{certification.issuer}</h3>
+                <ul>
+                  {certification.items.map((item) => (
+                    <li key={item.label}>
+                      {item.image ? (
+                        <button
+                          type="button"
+                          className="cert-item-button"
+                          onClick={() => setActiveCert({ issuer: certification.issuer, ...item })}
+                          aria-haspopup="dialog"
+                        >
+                          <span aria-hidden="true">↳</span>{item.label}
+                        </button>
+                      ) : (
+                        <div className="cert-item-static">
+                          <span className="cert-item-label">{item.label}</span>
+                          {(item.status || item.issued) && (
+                            <span className="cert-item-meta">{[item.status, item.issued].filter(Boolean).join(' · ')}</span>
+                          )}
+                          {item.comingSoon && <span className="cert-item-coming-soon">Certificate Coming Soon</span>}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+      {activeCert && <CertModal cert={activeCert} close={() => setActiveCert(null)} />}
+    </>
+  );
 }
 
-function CertModal({ cert, close }: { cert: { issuer: string; label: string; image: string; issued?: string }; close: () => void }) {
+function CertModal({ cert, close }: { cert: CertificationItem & { issuer: string }; close: () => void }) {
   const titleId = useId();
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [failed, setFailed] = useState(false);
@@ -1828,7 +1867,34 @@ function CertModal({ cert, close }: { cert: { issuer: string; label: string; ima
     closeButtonRef.current?.focus();
   }, []);
 
-  return <div className="inspection-backdrop cert-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }} onWheel={(event) => event.stopPropagation()}><section className="inspection-dialog cert-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}><div className="inspection-chrome"><span className="palette-lights" aria-hidden="true"><i /><i /><i /></span><span>CREDENTIAL / {cert.issuer}</span><button ref={closeButtonRef} className="inspection-close" onClick={close} aria-label="Close certificate dialog">×</button></div><div className="inspection-content cert-content"><h2 id={titleId}>{cert.label}</h2>{cert.issued && <div className="inspection-meta"><span>Issued</span><p>{cert.issued}</p></div>}{failed ? <p className="cert-placeholder">Certificate preview unavailable.</p> : <img className="cert-image no-copy-img" src={cert.image} alt={`${cert.label} certificate`} draggable={false} onError={() => setFailed(true)} />}<button className="inspection-action" onClick={close}>Close credential <span aria-hidden="true">↗</span></button></div></section></div>;
+  return (
+    <div className="inspection-backdrop cert-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }} onWheel={(event) => event.stopPropagation()}>
+      <section className="inspection-dialog cert-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+        <div className="inspection-chrome">
+          <span className="palette-lights" aria-hidden="true"><i /><i /><i /></span>
+          <span>CREDENTIAL / {cert.issuer}</span>
+          <button ref={closeButtonRef} className="inspection-close" onClick={close} aria-label="Close certificate dialog">×</button>
+        </div>
+        <div className="inspection-content cert-content">
+          <h2 id={titleId}>{cert.label}</h2>
+          {cert.status && (
+            <div className="inspection-meta"><span>Status</span><p>{cert.status}</p></div>
+          )}
+          {cert.issued && (
+            <div className="inspection-meta"><span>Issued</span><p>{cert.issued}</p></div>
+          )}
+          {!cert.image ? (
+            <p className="cert-placeholder">Certificate Coming Soon</p>
+          ) : failed ? (
+            <p className="cert-placeholder">Certificate preview unavailable.</p>
+          ) : (
+            <img className="cert-image no-copy-img" src={cert.image} alt={`${cert.label} certificate`} draggable={false} onError={() => setFailed(true)} />
+          )}
+          <button className="inspection-action" onClick={close}>Close credential <span aria-hidden="true">↗</span></button>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 function InspectionModal({ project, close }: { project: Project; close: () => void }) {

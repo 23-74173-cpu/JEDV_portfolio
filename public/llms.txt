@@ -16,6 +16,8 @@
 - Plant Selling & Management System: Java desktop POS & inventory.
 - Library, Grading & Gym Management Systems: commissioned C# desktop apps.
 - Student Portal: grade management with JasperReports academic documents.
+- CHS SC–UIM: committee-based document management and request tracking for
+  the College of Health Sciences Student Council (in development).
 
 ## Stack
 

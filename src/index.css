@@ -701,7 +701,8 @@ body.timeline-pin-active .section-rail { display: none; }
 .certification-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border-top: 1px solid var(--border-strong); }
 .certification-card { position: relative; padding: 30px 30px 34px 0; border-bottom: 1px solid var(--border); }
 .certification-card:nth-child(even) { padding-left: 30px; border-left: 1px solid var(--border); }
-.certification-card::after { display: none; }
+/* Keep an odd final card as a deliberate full-width row instead of leaving an empty cell. */
+.certification-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .certification-card h3 { max-width: 24rem; margin-bottom: 20px; font-size: var(--text-h3); line-height: 1; font-weight: 500; letter-spacing: -0.035em; }
 .certification-card ul { display: grid; gap: 10px; max-width: 30rem; margin: 0; padding: 0; list-style: none; }
 .certification-card li { display: flex; gap: 10px; color: var(--text-muted); font-size: var(--text-base); line-height: 1.5; }
@@ -713,20 +714,16 @@ body.timeline-pin-active .section-rail { display: none; }
 }
 .cert-item-button:hover { color: var(--text); }
 .cert-item-button:hover span { color: var(--text); }
+.cert-item-static { display: flex; flex-direction: column; gap: 4px; }
+.cert-item-label { color: var(--text); }
+.cert-item-meta { color: var(--text-muted); font-family: var(--mono); font-size: var(--text-xs); letter-spacing: 0.04em; }
+.cert-item-coming-soon { color: var(--text-faint); font-family: var(--mono); font-size: var(--text-xs); letter-spacing: 0.08em; text-transform: uppercase; }
 .cert-backdrop { padding: 24px; }
 .cert-dialog { width: min(1000px, 100%); max-height: calc(100vh - 48px); overflow: auto; }
 .cert-content { padding: 26px 26px 22px; }
 .cert-content h2 { margin-bottom: 16px; }
 .cert-image { display: block; width: 100%; height: auto; margin-bottom: 20px; border: 1px solid var(--border); background: var(--bg); }
 .cert-placeholder { padding: 28px 20px; border: 1px dashed var(--border-strong); text-align: center; }
-.certification-seal {
-  position: absolute; right: 28px; bottom: 26px;
-  color: var(--text-faint);
-  border: 1px solid var(--border-strong); padding: 8px 10px;
-  font-family: var(--mono); font-size: var(--text-xs); line-height: 1.4; text-align: center; letter-spacing: 0.1em;
-  transform: rotate(-6deg);
-}
-
 /* ============ Contact ============ */
 .contact-section { color: var(--text); background: var(--bg); padding: var(--section-pad) 0; min-height: 70svh; }
 .contact-layout { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(48px, 8vw, 140px); }
@@ -1100,7 +1097,6 @@ body.timeline-pin-active .section-rail { display: none; }
   .timeline-cta { margin-top: 20px; }
   .certification-grid { grid-template-columns: 1fr; }
   .certification-card, .certification-card:nth-child(even) { padding: 24px 0; border-left: 0; }
-  .certification-seal { display: none; }
   .contact-layout { display: block; }
   .contact-copy { padding-top: 36px; }
   .email-button { font-size: 0.85rem; flex-wrap: wrap; }

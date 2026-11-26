@@ -303,28 +303,27 @@ export const projects: Project[] = [
     stack: ['Java (Swing)', 'MySQL', 'JasperReports'],
   },
   {
-    id: 'student-council-docs',
+    id: 'chs-sc-uim',
     number: '11',
     status: 'In Progress',
-    title: 'Student Council Document Repository',
-    subtitle: 'For the Student Council, College of Health and Sciences',
-    details: ['Details coming soon.'],
-    impact: 'In development',
-    stack: ['TBD'],
-  },
-  {
-    id: 'music-band-website',
-    number: '12',
-    status: 'In Progress',
-    title: 'Music Band Website',
-    subtitle: 'TBD',
-    details: ['Details coming soon.'],
-    impact: 'In development',
-    stack: ['TBD'],
+    title: 'CHS SC–UIM: Unified Internal Mechanism',
+    subtitle: 'Committee-based document management and request tracking for the College of Health Sciences Student Council',
+    details: [
+      'Built as a freelance web developer in 2026 for the College of Health Sciences Student Council.',
+      'Role-based access and committee-scoped document management.',
+      'Document approval and sharing workflows.',
+      'Committee request tracking and multi-level approval.',
+      'Guest requests and tracking.',
+      'Member and administrator portals.',
+      'Responsive workspace interface.',
+    ],
+    impact: 'Role-based document management · multi-level approvals · guest request tracking',
+    stack: ['Laravel', 'PHP', 'MySQL', 'JavaScript'],
   },
 ];
 
 export const timeline: TimelineEntry[] = [
+  { year: '2026', date: '2026-10', title: 'CHS SC–UIM: Unified Internal Mechanism', role: 'Freelance Web Developer', organization: 'College of Health Sciences Student Council', description: 'Committee-based document management and request tracking: role-based access, approval and sharing workflows, multi-level approvals, guest tracking, and member/admin portals. Laravel + PHP + MySQL + JavaScript.', badge: 'Freelance' },
   { year: '2026', date: '2026-08', title: 'LayRate', role: 'Full-stack Developer', organization: 'IoT Capstone', description: 'Offline farm monitor: Pi 5 + Arduino (DHT22/IR), <2s latency, 92% forecast on 90-day backtest. 30-day field uptime.', badge: 'Education' },
   { year: '2026', date: '2026-06', title: 'HILOM EHR', role: 'Full-stack Developer', organization: 'Shipped', description: 'Live pilot prep: 28-table AES-256-GCM, 14 audit events, <120ms p95. Solo schema + auth + encryption for real medical center.', badge: 'Freelance' },
   { year: '2025', date: '2025-10', title: 'Talent Scout AI', role: 'Full-stack Developer', organization: 'Shipped', description: 'Shipped Nasugbu job-matching: 200+ profiles, 60% faster time-to-match, <300ms. React + Node + MySQL.', badge: 'Freelance' },
@@ -338,10 +337,14 @@ export const timeline: TimelineEntry[] = [
 
 export interface CertificationItem {
   label: string;
-  /** File path under public/, e.g. '/certs/cisco-ccna.jpg' */
-  image: string;
-  /** Displayed in the popup, e.g. 'November 2025' */
+  /** File path under public/, e.g. '/certs/cisco-ccna.jpg'. Omit when no certificate file is available yet. */
+  image?: string;
+  /** Displayed in the popup and card, e.g. 'November 2025' */
   issued?: string;
+  /** Result shown on the card, e.g. 'Passed' */
+  status?: string;
+  /** Earned credential whose certificate file has not been released yet. */
+  comingSoon?: boolean;
 }
 
 export interface Certification {
@@ -370,6 +373,12 @@ export const certifications: Certification[] = [
       { label: 'CCNA: Switching, Routing, and Wireless Essentials', image: '/certs/cisco-ccna.jpg', issued: 'July 2025' },
       { label: 'Data Analytics Essentials', image: '/certs/cisco-data-analytics-essentials.jpg', issued: 'May 2025' },
       { label: 'Introduction to Packet Tracer', image: '/certs/cisco-packet-tracer.jpg', issued: 'September 2024' },
+    ],
+  },
+  {
+    issuer: 'Philippine National IT Standards Foundation (PhilNITS)',
+    items: [
+      { label: 'PhilNITS IT Passport Examination (IP)', issued: 'October 2026', status: 'Passed', comingSoon: true },
     ],
   },
 ];
