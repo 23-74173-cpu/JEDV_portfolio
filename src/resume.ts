@@ -2,12 +2,12 @@ import { email, projects, skillGroups } from './data';
 
 export const resumeText = [
   'JOHN EDUARD DE VILLA',
-  'Full-stack Developer',
+  'Full-stack Developer — Data Engineering, Backend & IT',
   'Nasugbu, Batangas, Philippines',
   email,
   '',
   'PROFILE',
-  'I build real, deployed systems for actual clients, not just class exercises. From EHR schema design to IoT sensor pipelines, I work solo, end-to-end, delivering production software while finishing my degree.',
+  'I build data-heavy systems end to end, from schema and auth to sensor pipelines and reporting. Focused on data engineering, backend, and IT roles, including opportunities in Japan. PhilNITS IT Passport Examination (IP) passer, October 2026.',
   '',
   'EDUCATION',
   '4th-year BSIT, Business Analytics, Batangas State University, ARASOF Nasugbu',
@@ -15,9 +15,9 @@ export const resumeText = [
   '',
   'PROJECTS',
   ...projects.flatMap((project) => [
-    `${project.title} | ${project.status}`,
+    `${project.title} | ${project.status} | ${project.role} | ${project.year}`,
     project.subtitle,
-    project.impact,
+    project.outcome,
     `Stack: ${project.stack.join(' · ')}`,
     '',
   ]),
@@ -25,6 +25,7 @@ export const resumeText = [
   ...skillGroups.map((group) => `${group.label}: ${group.items.map((item) => item.name).join(', ')}`),
   '',
   'CERTIFICATIONS',
+  'PhilNITS: IT Passport Examination (IP) — Passed, October 2026 (certificate coming soon)',
   'Microsoft IT Specialist: Data Analytics; Databases; Device Configuration & Management (Windows 10)',
   'Cisco Networking Academy: CCNA Switching, Routing & Wireless Essentials; AI Fundamentals with IBM SkillsBuild; Data Analytics Essentials; Introduction to Data Science',
 ].join('\n');

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -59,8 +59,47 @@ async function fetchChartData() {
 }
 
 const mod = await import(path.join(ssrDir, 'entry-server.js'));
-const html = mod.render();
-if (typeof html !== 'string' || !html.includes('HILOM EHR')) {
+
+const indexPath = path.join(distDir, 'index.html');
+const template = readFileSync(indexPath, 'utf8');
+if (!template.includes('<div id="root"></div>')) {
+  throw new Error('prerender: root div not found in dist/index.html');
+}
+
+const escapeAttr = (value) => value
+  .replace(/&/g, '&amp;')
+  .replace(/"/g, '&quot;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;');
+
+const replaceOrThrow = (source, pattern, replacement, label) => {
+  if (!pattern.test(source)) throw new Error(`prerender: missing ${label} tag`);
+  return source.replace(pattern, replacement);
+};
+
+// Replace the per-page head tags and root markup. The template keeps the
+// shared OG image and JSON-LD graph; route-specific metadata and the
+// CreativeWork JSON-LD are added here so crawlers see them before hydration.
+function injectPage(source, meta, bodyHtml) {
+  let out = source;
+  out = replaceOrThrow(out, /<title>[\s\S]*?<\/title>/, `<title>${escapeAttr(meta.title)}</title>`, 'title');
+  out = replaceOrThrow(out, /<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="${escapeAttr(meta.description)}" />`, 'description');
+  out = replaceOrThrow(out, /<link rel="canonical" href="[^"]*" \/>/, `<link rel="canonical" href="${escapeAttr(meta.canonical)}" />`, 'canonical');
+  out = replaceOrThrow(out, /<meta property="og:title" content="[^"]*" \/>/, `<meta property="og:title" content="${escapeAttr(meta.ogTitle)}" />`, 'og:title');
+  out = replaceOrThrow(out, /<meta property="og:description" content="[^"]*" \/>/, `<meta property="og:description" content="${escapeAttr(meta.ogDescription)}" />`, 'og:description');
+  out = replaceOrThrow(out, /<meta property="og:url" content="[^"]*" \/>/, `<meta property="og:url" content="${escapeAttr(meta.canonical)}" />`, 'og:url');
+  out = replaceOrThrow(out, /<meta property="og:type" content="[^"]*" \/>/, `<meta property="og:type" content="${escapeAttr(meta.ogType)}" />`, 'og:type');
+  out = replaceOrThrow(out, /<meta name="twitter:title" content="[^"]*" \/>/, `<meta name="twitter:title" content="${escapeAttr(meta.ogTitle)}" />`, 'twitter:title');
+  out = replaceOrThrow(out, /<meta name="twitter:description" content="[^"]*" \/>/, `<meta name="twitter:description" content="${escapeAttr(meta.ogDescription)}" />`, 'twitter:description');
+  if (meta.jsonLd) {
+    const jsonLd = `<script type="application/ld+json" data-route-jsonld>${JSON.stringify(meta.jsonLd).replace(/</g, '\\u003c')}</script>`;
+    out = out.replace('</head>', `${jsonLd}</head>`);
+  }
+  return out.replace('<div id="root"></div>', bodyHtml);
+}
+
+const homeHtml = mod.render('/');
+if (typeof homeHtml !== 'string' || !homeHtml.includes('HILOM EHR')) {
   throw new Error('prerender: SSR output missing expected content');
 }
 
@@ -73,11 +112,20 @@ try {
   console.log(`prerender: chart embed skipped (${error.message || error})`);
 }
 
-const indexPath = path.join(distDir, 'index.html');
-const index = readFileSync(indexPath, 'utf8');
-if (!index.includes('<div id="root"></div>')) {
-  throw new Error('prerender: root div not found in dist/index.html');
+const homeMeta = mod.getRouteMeta('/');
+writeFileSync(indexPath, injectPage(template, homeMeta, `${chartTag}<div id="root">${homeHtml}</div>`));
+console.log(`prerender: injected ${homeHtml.length} chars into dist/index.html`);
+
+for (const pathname of mod.caseStudyPaths) {
+  const meta = mod.getRouteMeta(pathname);
+  const caseHtml = mod.render(pathname);
+  if (typeof caseHtml !== 'string' || !caseHtml.includes('case-study')) {
+    throw new Error(`prerender: SSR output missing case-study content for ${pathname}`);
+  }
+  const routeDir = path.join(distDir, pathname.replace(/^\//, ''));
+  mkdirSync(routeDir, { recursive: true });
+  writeFileSync(path.join(routeDir, 'index.html'), injectPage(template, meta, `<div id="root">${caseHtml}</div>`));
+  console.log(`prerender: injected ${caseHtml.length} chars into dist${pathname}/index.html`);
 }
-writeFileSync(indexPath, index.replace('<div id="root"></div>', `${chartTag}<div id="root">${html}</div>`));
+
 rmSync(ssrDir, { recursive: true, force: true });
-console.log(`prerender: injected ${html.length} chars into dist/index.html`);

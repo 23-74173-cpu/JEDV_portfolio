@@ -4,9 +4,25 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ScrollToPlugin } from 'gsap/ScrollToPlugin';
-import { certifications, email, projects, skillGroups, timeline, type CertificationItem, type Project, type ProjectStatus, type SkillItem } from './data';
+import {
+  certificationCategoryOrder,
+  certifications,
+  email,
+  projects,
+  skillGroups,
+  timeline,
+  type Certification,
+  type CertificationCategory,
+  type Project,
+  type ProjectCaseStudy,
+  type ProjectCategory,
+  type ProjectStatus,
+  type SkillItem,
+  type TimelineBadge,
+} from './data';
 import { ErrorBoundary, NotFoundScreen, parseRoute } from './errors';
 import type { RouteState } from './errors';
+import { getRouteMeta } from './seo';
 import {
   SiJavascript,
   SiTypescript,
@@ -17,6 +33,7 @@ import {
   SiNextdotjs,
   SiTailwindcss,
   SiNodedotjs,
+  SiExpress,
   SiLaravel,
   SiCodeigniter,
   SiJsonwebtokens,
@@ -162,7 +179,19 @@ const railItems = [
   { id: 'contact', label: 'Contact' },
 ];
 
-const filters: Array<'All' | ProjectStatus> = ['All', 'Shipped', 'In Progress'];
+const filters: Array<'All' | ProjectCategory> = ['All', 'Data Engineering', 'Backend', 'Web', 'Desktop'];
+
+const CERT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatCertDate(date: string): string {
+  const [year, month, day] = date.split('-');
+  const label = `${CERT_MONTHS[Number(month) - 1]} ${year}`;
+  return day ? `${Number(day)} ${label}` : label;
+}
+
+function categorySlug(category: string): string {
+  return category.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+}
 
 // The desktop-only project deck (pinned, stacked cards) exists solely under
 // this query. Every deck visual driver must check it so mobile — a static
@@ -215,6 +244,7 @@ function SkillIcon({ name }: { name: string }) {
   if (n.includes('react')) return wrap(<SiReact />);
   if (n.includes('next.js')) return wrap(<SiNextdotjs />);
   if (n.includes('java swing')) return wrap(<FaDesktop />);
+  if (n.includes('express')) return wrap(<SiExpress />);
   if (n.includes('node')) return wrap(<SiNodedotjs />);
   if (n.includes('laravel')) return wrap(<SiLaravel />);
   if (n.includes('codeigniter')) return wrap(<SiCodeigniter />);
@@ -292,7 +322,7 @@ function ThemeControl({ mode, onSelect }: { mode: ThemeMode; onSelect: (mode: Th
   );
 }
 
-function App() {
+function App({ initialPath }: { initialPath?: string } = {}) {
   const { mode: themeMode, select: selectThemeMode } = useTheme();
   const [activeSection, setActiveSection] = useState('hero');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -300,14 +330,14 @@ function App() {
   const [paletteQuery, setPaletteQuery] = useState('');
   const [selectedCommand, setSelectedCommand] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [filter, setFilter] = useState<'All' | ProjectStatus>('All');
-  const [resumeState, setResumeState] = useState<'idle' | 'preparing' | 'saved'>('idle');
+  const [filter, setFilter] = useState<'All' | ProjectCategory>('All');
   const [reducedMotion, setReducedMotion] = useState(false);
   const [inspectionProject, setInspectionProject] = useState<Project | null>(null);
   // STEP 1 (UI layer): static-host route. No router in this app — the path is
   // read once (SSR-safe) and re-read on popstate. Unknown paths → 404 screen.
-  const [route, setRoute] = useState<RouteState>(() => parseRoute());
+  const [route, setRoute] = useState<RouteState>(() => parseRoute(initialPath));
   const paletteInputRef = useRef<HTMLInputElement>(null);
+  const resumeDownloadRef = useRef<HTMLAnchorElement>(null);
   const projectsFrameRef = useRef<HTMLDivElement>(null);
   const projectsStageRef = useRef<HTMLDivElement>(null);
   const projectListRef = useRef<HTMLDivElement>(null);
@@ -327,7 +357,22 @@ function App() {
   // first so rapid clicks never stack and the switching attribute below
   // cannot get stuck.
   const transitionRef = useRef<ViewTransition | null>(null);
-  const visibleProjects = projects.filter((project) => filter === 'All' || project.status === filter);
+  const visibleProjects = projects.filter((project) => filter === 'All' || project.categories.includes(filter));
+  const isHome = route.kind === 'home' || route.kind === 'section';
+  const caseStudyProject = route.kind === 'project'
+    ? projects.find((project): project is Project & { caseStudy: ProjectCaseStudy } => project.id === route.slug && Boolean(project.caseStudy)) ?? null
+    : null;
+  const missingPath = route.kind === 'missing'
+    ? route.path
+    : route.kind === 'project' && !caseStudyProject
+      ? `/projects/${route.slug}`
+      : null;
+  const caseStudyProjects = projects.filter(
+    (project): project is Project & { caseStudy: ProjectCaseStudy } => Boolean(project.caseStudy),
+  );
+  const nextCaseStudy = caseStudyProject
+    ? caseStudyProjects[(caseStudyProjects.findIndex((project) => project.id === caseStudyProject.id) + 1) % caseStudyProjects.length]
+    : null;
   // Mirror for handlers that must see the current dialog project without
   // re-subscribing (global Esc): plain ref read at call time, never stale.
   const inspectionProjectRef = useRef<Project | null>(null);
@@ -353,18 +398,34 @@ function App() {
 
   const scrollToSection = (id: string, _label: string) => {
     const el = document.getElementById(id);
-    if (el) {
-      lockSpy(navSectionFor[id] ?? id);
-      // Immediate jump — no GSAP scrub / smooth delay.
-      // Single shared value: measured sticky header height (69px fallback).
-      const headerOffset = Math.ceil(document.querySelector('.site-header')?.getBoundingClientRect().height ?? 69);
-      const top = el.getBoundingClientRect().top + window.scrollY - headerOffset + 1;
-      window.scrollTo({ top, behavior: 'auto' });
-      // Force ScrollTrigger to sync immediately instead of scrubbing
-      ScrollTrigger.refresh();
-      // Nudge GSAP ticker to update pins without easing lag
-      gsap.delayedCall(0.02, () => ScrollTrigger.update());
+    if (!el) {
+      // From a case-study page the home sections are not mounted yet. Route
+      // home first, then retry after the home DOM exists. Checking #hero (not
+      // closure state) avoids a stale-route recursion loop.
+      if (!document.getElementById('hero')) {
+        window.history.pushState({}, '', '/');
+        setRoute({ kind: 'home' });
+        setMobileNavOpen(false);
+        setPaletteOpen(false);
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => scrollToSection(id, _label));
+        });
+      } else {
+        setMobileNavOpen(false);
+        setPaletteOpen(false);
+      }
+      return;
     }
+    lockSpy(navSectionFor[id] ?? id);
+    // Immediate jump — no GSAP scrub / smooth delay.
+    // Single shared value: measured sticky header height (69px fallback).
+    const headerOffset = Math.ceil(document.querySelector('.site-header')?.getBoundingClientRect().height ?? 69);
+    const top = el.getBoundingClientRect().top + window.scrollY - headerOffset + 1;
+    window.scrollTo({ top, behavior: 'auto' });
+    // Force ScrollTrigger to sync immediately instead of scrubbing
+    ScrollTrigger.refresh();
+    // Nudge GSAP ticker to update pins without easing lag
+    gsap.delayedCall(0.02, () => ScrollTrigger.update());
     setMobileNavOpen(false);
     setPaletteOpen(false);
   };
@@ -444,15 +505,27 @@ function App() {
     notify('Email copied');
   };
 
+  const openCaseStudy = (project: Project) => {
+    window.history.pushState({}, '', `/projects/${project.id}`);
+    setRoute({ kind: 'project', slug: project.id });
+    setInspectionProject(null);
+    setMobileNavOpen(false);
+    setPaletteOpen(false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    ScrollTrigger.refresh();
+  };
+
+  // The visible résumé controls are real anchors. This helper only lets the
+  // command palette trigger the same anchor, so the download path stays one
+  // semantic element instead of a second JS-created link.
   const downloadResume = () => {
-    setResumeState('preparing');
-    notify('Resume downloading');
-    const link = document.createElement('a');
-    link.href = '/resume/Joed_De_Villa_Resume.pdf';
-    link.download = 'Joed_De_Villa_Resume.pdf';
-    link.click();
-    window.setTimeout(() => setResumeState('saved'), 700);
-    window.setTimeout(() => setResumeState('idle'), 3200);
+    resumeDownloadRef.current?.click();
+    notify('Résumé download started');
+  };
+
+  const previewResume = () => {
+    window.open('/resume/Joed_De_Villa_Resume.pdf', '_blank', 'noopener,noreferrer');
+    notify('Opening résumé preview');
   };
 
   // Filter change never moves the page. There is no scroll to the section
@@ -468,7 +541,7 @@ function App() {
   // layout under the cursor, mouseup can land off the button so no click
   // ever arrives to consume the flag, and the stale flag would then swallow
   // the next keyboard or assistive click.
-  const handleFilterChange = (option: 'All' | ProjectStatus, el?: HTMLElement | null) => {
+  const handleFilterChange = (option: 'All' | ProjectCategory, el?: HTMLElement | null) => {
     if (el) el.focus({ preventScroll: true });
     if (option === filter) return;
     const section = document.getElementById('projects');
@@ -501,11 +574,25 @@ function App() {
   };
 
   const openProject = (project: Project) => {
-    scrollToSection('projects', 'Projects');
-    // immediate — no smooth/scrub lag
-    const el = document.getElementById(project.id);
-    if (el) window.setTimeout(() => el.scrollIntoView({ behavior: 'auto', block: 'center' }), 20);
-    setPaletteOpen(false);
+    const scrollToCard = () => {
+      const el = document.getElementById(project.id);
+      if (el) el.scrollIntoView({ behavior: 'auto', block: 'center' });
+    };
+    if (!document.getElementById(project.id)) {
+      window.history.pushState({}, '', '/');
+      setRoute({ kind: 'home' });
+      setMobileNavOpen(false);
+      setPaletteOpen(false);
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          scrollToSection('projects', 'Projects');
+          window.requestAnimationFrame(scrollToCard);
+        });
+      });
+    } else {
+      scrollToSection('projects', 'Projects');
+      window.setTimeout(scrollToCard, 20);
+    }
     notify(`Opening ${project.title}`);
   };
 
@@ -561,29 +648,32 @@ function App() {
     return () => mediaQuery.removeEventListener('change', updateMotion);
   }, []);
 
-  // Hero intro — runs once on mount, no delay
+  // Hero intro — runs once on mount, no delay. Case-study pages skip it.
   useEffect(() => {
+    if (!isHome) return undefined;
     if (reducedMotion) {
-      gsap.set(['.hero-kicker', '.hero-index', '#hero-title', '.hero-role', '.hero-intro', '.hero-actions .button', '.hero-portrait', '.hero-footer'], { clearProps: 'all' });
-      return;
+      gsap.set(['.hero-kicker', '.hero-index', '#hero-title', '.hero-role', '.hero-intro', '.hero-credential', '.hero-actions .button', '.hero-portrait', '.hero-footer'], { clearProps: 'all' });
+      return undefined;
     }
     const ctx = gsap.context(() => {
       // ensure starting state is hidden (in case CSS left it visible)
-      gsap.set(['.hero-kicker', '.hero-index', '#hero-title', '.hero-role', '.hero-intro', '.hero-actions .button', '.hero-portrait', '.hero-footer'], { autoAlpha: 1 });
+      gsap.set(['.hero-kicker', '.hero-index', '#hero-title', '.hero-role', '.hero-intro', '.hero-credential', '.hero-actions .button', '.hero-portrait', '.hero-footer'], { autoAlpha: 1 });
       const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
       tl.from('.hero-kicker', { y: 14, autoAlpha: 0, duration: 0.45 }, 0)
         .from('.hero-index', { y: 14, autoAlpha: 0, duration: 0.45 }, 0.07)
         .from('#hero-title', { y: 32, autoAlpha: 0, duration: 0.7 }, 0.1)
         .from('.hero-role', { y: 12, autoAlpha: 0, duration: 0.45 }, 0.28)
         .from('.hero-intro', { y: 14, autoAlpha: 0, duration: 0.5 }, 0.34)
+        .from('.hero-credential', { y: 10, autoAlpha: 0, duration: 0.4 }, 0.4)
         .from('.hero-actions .button', { y: 12, autoAlpha: 0, duration: 0.4, stagger: 0.07 }, 0.42)
         .from('.hero-portrait', { y: 22, autoAlpha: 0, scale: 0.97, duration: 0.6 }, 0.22)
         .from('.hero-footer', { autoAlpha: 0, duration: 0.35 }, 0.55);
     });
     return () => ctx.revert();
-  }, [reducedMotion]);
+  }, [reducedMotion, isHome]);
 
   useEffect(() => {
+    if (!isHome) return undefined;
     let ticking = false;
     const updateActiveSection = () => {
       ticking = false;
@@ -608,7 +698,7 @@ function App() {
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('scrollend', onScrollEnd);
     };
-  }, []);
+  }, [isHome]);
 
   // Re-measure pins after viewport changes settle (fonts already refresh
   // via the header-sync effect).
@@ -659,6 +749,7 @@ function App() {
   const goHome = () => {
     window.history.pushState({}, '', '/');
     setRoute({ kind: 'home' });
+    setActiveSection('hero');
     setMobileNavOpen(false);
     setPaletteOpen(false);
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -667,10 +758,9 @@ function App() {
 
   const goToSlug = (slug: string, label: string) => {
     window.history.pushState({}, '', `/${slug}`);
-    setRoute({ kind: 'home' });
+    setRoute({ kind: 'section', id: slug, label });
     setMobileNavOpen(false);
     setPaletteOpen(false);
-    scrollToSection(slug, label);
   };
 
   const openPaletteFrom404 = () => {
@@ -694,11 +784,42 @@ function App() {
   }, [route]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (route.kind !== 'missing') return undefined;
-    const prevTitle = document.title;
-    document.title = '404 // ROUTE NOT FOUND: JEDV';
-    return () => { document.title = prevTitle; };
+    if (route.kind === 'project') setActiveSection('projects');
   }, [route]);
+
+  // Keep the document head in sync on client-side navigation. The build
+  // prerenders the same metadata for each case-study URL (see scripts/prerender.mjs),
+  // so crawlers and the hydrated client agree.
+  useEffect(() => {
+    if (missingPath) {
+      document.title = '404 // ROUTE NOT FOUND: JEDV';
+      return;
+    }
+    const meta = getRouteMeta(route.kind === 'project' ? `/projects/${route.slug}` : '/');
+    document.title = meta.title;
+    const setMeta = (selector: string, value: string) => {
+      document.querySelector<HTMLMetaElement>(selector)?.setAttribute('content', value);
+    };
+    setMeta('meta[name="description"]', meta.description);
+    setMeta('meta[property="og:title"]', meta.ogTitle);
+    setMeta('meta[property="og:description"]', meta.ogDescription);
+    setMeta('meta[property="og:url"]', meta.canonical);
+    setMeta('meta[property="og:type"]', meta.ogType);
+    setMeta('meta[name="twitter:title"]', meta.ogTitle);
+    setMeta('meta[name="twitter:description"]', meta.ogDescription);
+    const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (canonical) canonical.href = meta.canonical;
+    const existing = document.querySelector<HTMLScriptElement>('script[data-route-jsonld]');
+    if (meta.jsonLd) {
+      const script = existing ?? document.createElement('script');
+      script.type = 'application/ld+json';
+      script.dataset.routeJsonld = 'true';
+      script.textContent = JSON.stringify(meta.jsonLd);
+      if (!existing) document.head.appendChild(script);
+    } else if (existing) {
+      existing.remove();
+    }
+  }, [route, missingPath]);
 
   // STEP 1 (UI layer): global handlers surface a toast instead of failing
   // silently. Step 2 rewires these to the useToast() manager.
@@ -1367,8 +1488,10 @@ function App() {
     { id: 'theme-light', label: 'Theme: Light', group: 'Actions', hint: 'theme', action: () => applyTheme('light', 'center') },
     { id: 'theme-dark', label: 'Theme: Dark', group: 'Actions', hint: 'theme', action: () => applyTheme('dark', 'center') },
     { id: 'copy-email', label: 'Copy email address', group: 'Actions', hint: 'copy', action: copyEmail },
+    { id: 'preview-resume', label: 'Preview résumé', group: 'Actions', hint: 'open', action: previewResume },
     { id: 'download-resume', label: 'Download résumé', group: 'Actions', hint: 'save', action: downloadResume },
     ...projects.map((project) => ({ id: `project-${project.id}`, label: project.title, group: 'Projects', hint: project.status, action: () => openProject(project) })),
+    ...caseStudyProjects.map((project) => ({ id: `case-${project.id}`, label: `Case study: ${project.title}`, group: 'Case studies', hint: 'read', action: () => openCaseStudy(project) })),
   ];
 
   const matchingCommands = commands.filter((command) => `${command.label} ${command.group} ${command.hint ?? ''}`.toLowerCase().includes(paletteQuery.toLowerCase()));
@@ -1391,13 +1514,16 @@ function App() {
   return (
     <div className="site-shell">
       <div className="noise-layer" aria-hidden="true" />
-      <SectionRail activeSection={activeSection} scrollToSection={scrollToSection} />
+      {isHome && <SectionRail activeSection={activeSection} scrollToSection={scrollToSection} />}
       <Header activeSection={activeSection} mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen} openPalette={() => setPaletteOpen(true)} scrollToSection={scrollToSection} themeMode={themeMode} onTheme={applyTheme} />
+      <a ref={resumeDownloadRef} className="sr-only" href="/resume/Joed_De_Villa_Resume.pdf" download="Joed_De_Villa_Resume.pdf" type="application/pdf" tabIndex={-1} aria-hidden="true">Download résumé</a>
 
-      {route.kind === 'missing' ? (
+      {missingPath ? (
       <main aria-label="Not found">
-        <NotFoundScreen path={route.path} onHome={goHome} onNavigate={goToSlug} onPalette={openPaletteFrom404} />
+        <NotFoundScreen path={missingPath} onHome={goHome} onNavigate={goToSlug} onPalette={openPaletteFrom404} />
       </main>
+      ) : caseStudyProject ? (
+      <CaseStudyPage project={caseStudyProject} nextProject={nextCaseStudy} onHome={goHome} onBack={() => scrollToSection('projects', 'Projects')} onOpenProject={openCaseStudy} />
       ) : (
       <main>
         <ErrorBoundary name="Hero" variant="section">
@@ -1405,14 +1531,21 @@ function App() {
           <div className="hero-grid" aria-hidden="true" />
           <div className="container hero-content">
             <div className="hero-copy reveal-on-load">
-              <div className="hero-kicker">Available for new projects <span className="kicker-rule" /> Nasugbu / Remote</div>
+              <div className="hero-kicker"><span>Open to data engineering, backend &amp; IT roles</span>{' '}<span className="kicker-rule" />{' '}<span>Japan opportunities welcome</span></div>
               <p className="hero-index">7 / SYSTEMS SHIPPED <span>·</span> 5 / CLIENTS SERVED</p>
+              <p className="hero-focus">DATA ENGINEERING <span>·</span> BACKEND <span>·</span> IT</p>
               <h1 id="hero-title">John Eduard<br /><em>De Villa</em></h1>
-              <div className="hero-role"><span>Full-stack Developer, solo and end-to-end</span><span className="hero-location">Nasugbu, Batangas, Philippines</span></div>
-              <p className="hero-intro">7 systems shipped for 5 clients. HILOM EHR now encrypts 28 tables with AES-256-GCM for a live medical center. From auth workflows to offline poultry sensors, I own the stack solo, end-to-end, while finishing my BSIT.</p>
+              <div className="hero-role"><span>Full-stack Developer · Data engineering, backend &amp; IT</span><span className="hero-location">Nasugbu, Batangas, Philippines</span></div>
+              <p className="hero-intro">7 systems shipped for 5 clients. HILOM EHR encrypts 28 tables with AES-256-GCM for a live medical center. From auth workflows to offline poultry sensors, I own the stack solo, end-to-end, while finishing my BSIT. Open to data engineering, backend, and IT roles, including opportunities in Japan.</p>
+              <a className="hero-credential" href="#certifications" onClick={(event) => { event.preventDefault(); scrollToSection('certifications', 'Certifications'); }}>
+                <span className="hero-credential-dot" aria-hidden="true" />
+                <strong>PhilNITS IT Passport Examination (IP)</strong>{' '}
+                <span>Passed · October 2026</span>
+              </a>
               <HeroPortrait variant="inline" />
               <div className="hero-actions">
                 <button className="button button-primary" onClick={() => scrollToSection('projects', 'Projects')}>See production work <ArrowUpRight /></button>
+                <a className="button" href="/resume/Joed_De_Villa_Resume.pdf" target="_blank" rel="noreferrer">Résumé <span className="button-meta">PDF</span> <ArrowUpRight /><span className="sr-only"> (opens in a new tab)</span></a>
               </div>
             </div>
             <HeroPortrait variant="side" />
@@ -1428,7 +1561,7 @@ function App() {
               <div><h2 id="about-title">What I do &amp;<br /><em>how I work</em></h2></div>
             </div>
             <div className="about-layout">
-              <div className="about-statement"><p>I ship systems people depend on. HILOM handles patient records. LayRate counts eggs without internet. I design the schema, write the auth, wire the sensor, and answer for it. I do this solo while finishing my BSIT.</p></div>
+              <div className="about-statement"><p>I build data-heavy systems people depend on. HILOM handles patient records. LayRate counts eggs without internet. I design the schema, write the auth, wire the sensor, and answer for it. I do this solo while finishing my BSIT. Focused on data engineering, backend, and IT roles, including opportunities in Japan.</p></div>
               <div className="about-approach"><p>I scope, schema-design, build, and ship myself. To move fast without cutting corners I run an AI-assisted loop: <strong>Opencode</strong> for codebase analysis, <strong>Claude Code</strong> for implementation, <strong>Cursor</strong> for review. I verify everything manually. Same hands wire the hardware: Linux Hyprland/Omarchy, Raspberry Pi 5 + Arduino (DHT22, IR break-beam) for the farm.</p></div>
               <StatusPanel />
             </div>
@@ -1456,7 +1589,7 @@ function App() {
             <div ref={projectsFrameRef} className="container projects-pin-frame">
               <div className="projects-intro">
               <div className="section-heading-row projects-heading"><div><h2 id="projects-title">Production systems<br /><em>I’ve built</em></h2></div><div className="heading-side"><SectionLabel>Featured Projects</SectionLabel><p className="section-subheading">Evidence over adjectives.<br />Open a case file.</p></div></div>
-              </div><div className="filter-bar" role="tablist" aria-label="Filter projects by status">{filters.map((option) => <button key={option} className={`filter-button ${filter === option ? 'is-selected' : ''}`} role="tab" aria-selected={filter === option} onPointerDown={(event) => { if (event.pointerType === 'mouse') handleFilterChange(option, event.currentTarget); }} onClick={(event) => handleFilterChange(option, event.currentTarget)}><span className="filter-count">{option === 'All' ? projects.length : projects.filter((project) => project.status === option).length}</span>{option}</button>)}</div><div className="projects-scroll-stage" ref={projectsStageRef}><div className="project-list project-deck" ref={projectListRef}>{visibleProjects.map((project) => <ProjectCard key={project.id} project={project} inspectProject={openInspection} />)}{visibleProjects.length === 0 && <EmptyDeckCard resetFilter={() => handleFilterChange('All')} />}</div></div>
+              </div><div className="filter-bar" role="tablist" aria-label="Filter projects by category">{filters.map((option) => <button key={option} className={`filter-button ${filter === option ? 'is-selected' : ''}`} role="tab" aria-selected={filter === option} onPointerDown={(event) => { if (event.pointerType === 'mouse') handleFilterChange(option, event.currentTarget); }} onClick={(event) => handleFilterChange(option, event.currentTarget)}><span className="filter-count">{option === 'All' ? projects.length : projects.filter((project) => project.categories.includes(option)).length}</span>{option}</button>)}</div><div className="projects-scroll-stage" ref={projectsStageRef}><div className="project-list project-deck" ref={projectListRef}>{visibleProjects.map((project) => <ProjectCard key={project.id} project={project} inspectProject={openInspection} openCaseStudy={openCaseStudy} />)}{visibleProjects.length === 0 && <EmptyDeckCard resetFilter={() => handleFilterChange('All')} />}</div></div>
 </div>
         </section>
         </ErrorBoundary>
@@ -1471,18 +1604,40 @@ function App() {
 
         <ErrorBoundary name="Contact" variant="section">
         <section className="contact-section" id="contact" aria-labelledby="contact-title">
-          <div className="container contact-layout"><div><h2 id="contact-title">Let’s talk about<br /><em>your system</em></h2></div><div className="contact-copy"><p>If you have a system that needs shipping, email me with what it has to do and when it has to work.</p><button className="email-button" onClick={copyEmail} aria-label={`Copy ${email}`}><span className="email-prefix">mailto://</span>{email}<ArrowUpRight /></button><div className="contact-meta"><span>Nasugbu, Batangas, Philippines</span><div className="social-row" aria-label="Social links"><a className="social-link" href="https://github.com/23-74173-cpu" target="_blank" rel="noreferrer"><SocialIcon network="github" />GitHub</a><a className="social-link" href="https://web.facebook.com/joed.devilla/" target="_blank" rel="noreferrer"><SocialIcon network="facebook" />Facebook</a><a className="social-link" href="https://www.linkedin.com/in/john-eduard-de-villa-78689935a/" target="_blank" rel="noreferrer"><SocialIcon network="linkedin" />LinkedIn</a></div></div><button className="resume-button" onClick={downloadResume}>{resumeState === 'preparing' ? 'Preparing…' : resumeState === 'saved' ? '✓ Saved' : 'Download Résumé'}<ArrowUpRight /></button></div></div>
+          <div className="container contact-layout">
+            <div><h2 id="contact-title">Let’s talk about<br /><em>your system</em></h2></div>
+            <div className="contact-copy">
+              <p>If you have a data-heavy system, backend service, or IT problem that needs shipping, email me with what it has to do and when it has to work. Open to opportunities in Japan.</p>
+              <button className="email-button" onClick={copyEmail} aria-label={`Copy email address: mailto:// ${email}`}><span className="email-prefix">mailto://</span>{email}<ArrowUpRight /></button>
+              <div className="contact-meta">
+                <span>Nasugbu, Batangas, Philippines</span>
+                <div className="social-row" role="group" aria-label="Social links">
+                  <a className="social-link" href="https://github.com/23-74173-cpu" target="_blank" rel="noreferrer"><SocialIcon network="github" />GitHub</a>
+                  <a className="social-link" href="https://web.facebook.com/joed.devilla/" target="_blank" rel="noreferrer"><SocialIcon network="facebook" />Facebook</a>
+                  <a className="social-link" href="https://www.linkedin.com/in/john-eduard-de-villa-78689935a/" target="_blank" rel="noreferrer"><SocialIcon network="linkedin" />LinkedIn</a>
+                </div>
+              </div>
+              <div className="resume-actions">
+                <a className="resume-button" href="/resume/Joed_De_Villa_Resume.pdf" download="Joed_De_Villa_Resume.pdf" type="application/pdf" onClick={() => notify('Résumé download started')}>
+                  Download Résumé <span className="resume-meta">PDF · 139 KB · 1 page</span> <ArrowUpRight />
+                </a>
+                <a className="resume-preview" href="/resume/Joed_De_Villa_Resume.pdf" target="_blank" rel="noreferrer" aria-label="Preview résumé (PDF, opens in a new tab)">
+                  Preview <ArrowUpRight />
+                </a>
+              </div>
+            </div>
+          </div>
         </section>
         </ErrorBoundary>
       </main>
       )}
 
-      <footer className="site-footer"><div className="container footer-content"><span>© 2026 John Eduard De Villa</span><span className="footer-built">Built with React <span className="footer-separator">·</span> Vite <span className="footer-separator">·</span> Tailwind</span><span className="footer-mark" aria-label="JEDV">JEDV<span className="wordmark-cursor">_</span></span></div></footer>
+      <footer className="site-footer"><div className="container footer-content"><span>© 2026 John Eduard De Villa</span><span className="footer-built">Built with React <span className="footer-separator">·</span> Vite <span className="footer-separator">·</span> Tailwind</span><span className="footer-mark" aria-hidden="true">JEDV<span className="wordmark-cursor">_</span></span></div></footer>
 
       <div className="toast-region" aria-live="polite" aria-atomic="true">{toasts.map((toast) => <div className="toast" key={toast.id}><span className="toast-mark">✓</span>{toast.message}</div>)}</div>
 
       {paletteOpen && <CommandPalette inputRef={paletteInputRef} query={paletteQuery} setQuery={setPaletteQuery} selectedCommand={selectedCommand} setSelectedCommand={setSelectedCommand} commands={matchingCommands} onKeyDown={handlePaletteKeyDown} close={() => setPaletteOpen(false)} />}
-      {inspectionProject && <InspectionModal project={inspectionProject} close={() => closeInspection()} />}
+      {inspectionProject && <InspectionModal project={inspectionProject} close={() => closeInspection()} openCaseStudy={openCaseStudy} />}
     </div>
   );
 }
@@ -1513,7 +1668,7 @@ function ShortcutGlyph() {
 }
 
 function Header({ activeSection, mobileNavOpen, setMobileNavOpen, openPalette, scrollToSection, themeMode, onTheme }: { activeSection: string; mobileNavOpen: boolean; setMobileNavOpen: (open: boolean) => void; openPalette: () => void; scrollToSection: (id: string, label: string) => void; themeMode: ThemeMode; onTheme: (mode: ThemeMode, anchor?: HTMLElement | 'center' | null) => void }) {
-  return <header className="site-header"><div className="container header-inner"><button className="wordmark" onClick={() => scrollToSection('about', 'About')} aria-label="Go to top">JEDV<span className="wordmark-cursor">_</span></button><nav className="desktop-nav" aria-label="Primary navigation">{navItems.map((item) => <button key={item.id} className={activeSection === item.id ? 'active' : ''} onClick={() => scrollToSection(item.id, item.label)}>{item.label}</button>)}</nav><div className="header-actions"><ThemeControl mode={themeMode} onSelect={(mode, el) => onTheme(mode, el)} /><button className="jump-button" onClick={openPalette}>Jump <ShortcutGlyph /></button><button className="mobile-menu-button" aria-expanded={mobileNavOpen} aria-controls="mobile-nav" onClick={() => setMobileNavOpen(!mobileNavOpen)}><span className="sr-only">{mobileNavOpen ? 'Close menu' : 'Open menu'}</span><span className="menu-lines" aria-hidden="true"><i /><i /></span></button></div></div>{mobileNavOpen && <nav id="mobile-nav" className="mobile-nav" aria-label="Mobile navigation">{navItems.map((item) => <button key={item.id} className={activeSection === item.id ? 'active' : ''} onClick={() => scrollToSection(item.id, item.label)}>{item.label}<ArrowUpRight /></button>)}<button onClick={openPalette}>Open command palette <ShortcutGlyph /></button><div className="mobile-theme-row"><span>Theme</span><ThemeControl mode={themeMode} onSelect={(mode, el) => onTheme(mode, el)} /></div></nav>}</header>;
+  return <header className="site-header"><div className="container header-inner"><button className="wordmark" onClick={() => scrollToSection('about', 'About')} aria-label="JEDV — go to top">JEDV<span className="wordmark-cursor" aria-hidden="true">_</span></button><nav className="desktop-nav" aria-label="Primary navigation">{navItems.map((item) => <button key={item.id} className={activeSection === item.id ? 'active' : ''} onClick={() => scrollToSection(item.id, item.label)}>{item.label}</button>)}</nav><div className="header-actions"><ThemeControl mode={themeMode} onSelect={(mode, el) => onTheme(mode, el)} /><button className="jump-button" onClick={openPalette}>Jump <ShortcutGlyph /></button><button className="mobile-menu-button" aria-expanded={mobileNavOpen} aria-controls="mobile-nav" onClick={() => setMobileNavOpen(!mobileNavOpen)}><span className="sr-only">{mobileNavOpen ? 'Close menu' : 'Open menu'}</span><span className="menu-lines" aria-hidden="true"><i /><i /></span></button></div></div>{mobileNavOpen && <nav id="mobile-nav" className="mobile-nav" aria-label="Mobile navigation">{navItems.map((item) => <button key={item.id} className={activeSection === item.id ? 'active' : ''} onClick={() => scrollToSection(item.id, item.label)}>{item.label}<ArrowUpRight /></button>)}<button onClick={openPalette}>Open command palette <ShortcutGlyph /></button><div className="mobile-theme-row"><span>Theme</span><ThemeControl mode={themeMode} onSelect={(mode, el) => onTheme(mode, el)} /></div></nav>}</header>;
 }
 
 function HeroPortrait({ variant }: { variant: 'side' | 'inline' }) {
@@ -1529,8 +1684,8 @@ function HeroPortrait({ variant }: { variant: 'side' | 'inline' }) {
           <img
             src="/PixProfilePic.png"
             alt="Halftone black-and-white portrait of John Eduard De Villa"
-            width={1087}
-            height={1447}
+            width={840}
+            height={1118}
             loading="eager"
             decoding="async"
             fetchPriority="high"
@@ -1677,7 +1832,7 @@ function GitHubActivity() {
                   <a href="https://github.com/23-74173-cpu" target="_blank" rel="noreferrer">View profile ↗</a>
                 </div>
               ) : effectiveData && chartLayout ? (
-                <a href="https://github.com/23-74173-cpu" target="_blank" rel="noreferrer" aria-label={`View GitHub profile, ${effectiveData.total} contributions from ${effectiveData.start} to ${effectiveData.end}`}>
+                <a href="https://github.com/23-74173-cpu" target="_blank" rel="noreferrer">
                   {/* Width and height attrs reserve the exact ratio before
                       paint, so pin starts below this section never shift. */}
                   <svg
@@ -1686,7 +1841,7 @@ function GitHubActivity() {
                     width={chartLayout.width}
                     height={chartLayout.height}
                     role="img"
-                    aria-label={`${effectiveData.total} contributions from ${effectiveData.start} to ${effectiveData.end}`}
+                    aria-label={`View GitHub profile: ${effectiveData.total} contributions from ${effectiveData.start} to ${effectiveData.end}`}
                   >
                     {chartLayout.months.map((month) => (
                       <text
@@ -1769,7 +1924,7 @@ function GitHubActivity() {
 }
 
 function StatusPanel() {
-  return <div className="status-panel"><dl><div><dt>Education</dt><dd>4th-year BSIT, Business Analytics<br />Batangas State University, ARASOF Nasugbu</dd></div><div><dt>Location</dt><dd>Nasugbu, Batangas, Philippines</dd></div><div><dt>Workflow</dt><dd>Solo, end-to-end, AI-assisted</dd></div></dl></div>;
+  return <div className="status-panel"><dl><div><dt>Education</dt><dd>4th-year BSIT, Business Analytics<br />Batangas State University, ARASOF Nasugbu</dd></div><div><dt>Focus</dt><dd>Data engineering · Backend · IT</dd></div><div><dt>Japan</dt><dd>Open to opportunities</dd></div><div><dt>Location</dt><dd>Nasugbu, Batangas, Philippines</dd></div><div><dt>Workflow</dt><dd>Solo, end-to-end, AI-assisted</dd></div></dl></div>;
 }
 
 function SkillGroup({ label, items }: { label: string; items: SkillItem[] }) {
@@ -1781,9 +1936,10 @@ function SkillGroup({ label, items }: { label: string; items: SkillItem[] }) {
   })}</div></div>;
 }
 
-function ProjectCard({ project, inspectProject }: { project: Project; inspectProject: (project: Project) => void }) {
+function ProjectCard({ project, inspectProject, openCaseStudy }: { project: Project; inspectProject: (project: Project) => void; openCaseStudy: (project: Project) => void }) {
   const longTitle = project.title.length > 24;
-  return <article className={`project-card project-${project.status.toLowerCase().replace(' ', '-')}`} id={project.id}><div className="project-card-content"><div className="project-number" aria-hidden="true">{project.number}</div><div className="project-main"><div className="project-topline"><StatusBadge status={project.status} /><span className="project-repo">Repo coming soon</span></div><h3 className={longTitle ? 'project-title-long' : undefined}>{project.title}</h3>{project.subtitle && <p className="project-subtitle">{project.subtitle}</p>}{project.impact && <div className="project-impact"><span>Impact</span><p>{project.impact}</p></div>}{project.stack.length > 0 && <div className="stack-row" aria-label={`${project.title} technology stack`}>{project.stack.map((item) => <span key={item}>{item}</span>)}</div>}</div><div className="project-controls"><button className="project-jump" onClick={() => inspectProject(project)} aria-label={`Inspect ${project.title}`}>Inspect <ArrowUpRight /></button></div>{project.details.length > 0 && <div className="project-details"><div className="details-label">CASE FILE / BUILD NOTES</div><ul>{project.details.map((detail) => <li key={detail}>{detail}</li>)}</ul></div>}</div></article>;
+  const caseHref = project.caseStudy ? `/projects/${project.id}` : null;
+  return <article className={`project-card project-${project.status.toLowerCase().replace(' ', '-')}`} id={project.id}><div className="project-card-content"><div className="project-number" aria-hidden="true">{project.number}</div><div className="project-main"><div className="project-topline"><StatusBadge status={project.status} /><span className="project-meta">{project.role} <span aria-hidden="true">·</span> {project.year}</span>{project.featured && <span className="project-featured">Featured</span>}</div><h3 className={longTitle ? 'project-title-long' : undefined}>{project.title}</h3>{project.subtitle && <p className="project-subtitle">{project.subtitle}</p>}{project.outcome && <div className="project-impact"><span>Outcome</span><p>{project.outcome}</p></div>}{project.stack.length > 0 && <div className="stack-row" role="group" aria-label={`${project.title} technology stack`}>{project.stack.map((item) => <span key={item}>{item}</span>)}</div>}</div><div className="project-controls">{caseHref && <a className="project-case-link" href={caseHref} onClick={(event) => { event.preventDefault(); openCaseStudy(project); }}>Case study <ArrowUpRight /></a>}<button className="project-jump" onClick={() => inspectProject(project)} aria-label={`Inspect ${project.title}`}>Inspect <ArrowUpRight /></button></div>{project.details.length > 0 && <div className="project-details"><div className="details-label">SELECTED CONTRIBUTIONS</div><ul>{project.details.slice(0, 2).map((detail) => <li key={detail}>{detail}</li>)}</ul>{caseHref && <a className="project-case-link details-case-link" href={caseHref} onClick={(event) => { event.preventDefault(); openCaseStudy(project); }}>Read full case study <ArrowUpRight /></a>}</div>}</div></article>;
 }
 
 // Placeholder deck card for the 0-result filter. Same markup, size and
@@ -1794,17 +1950,27 @@ function EmptyDeckCard({ resetFilter }: { resetFilter: () => void }) {
   return <article className="project-card project-card-empty" aria-label="No projects match this filter"><div className="project-card-content"><div className="project-number" aria-hidden="true" /><div className="project-main"><div className="project-topline"><span className="project-repo">NO RESULTS</span></div><h3>Nothing here yet</h3><p className="project-subtitle">No projects match this filter right now. Check back soon.</p></div><div className="project-controls"><button className="details-button" onPointerDown={(event) => { if (event.pointerType === 'mouse') { pressRef.current = true; resetFilter(); } }} onClick={() => { if (pressRef.current) pressRef.current = false; else resetFilter(); }}>Show all projects <ArrowUpRight /></button></div></div></article>;
 }
 
-// Timeline reads oldest → newest, left to right. Sorted here by the explicit
+// Timeline reads newest → oldest, left to right. Sorted here by the explicit
 // `date` field — never a blind reversal — and only for this section. The
 // pinned project deck and every other consumer keep their own order.
-const timelineOrdered = [...timeline].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+const timelineOrdered = [...timeline].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 
 function TimelineSection({ scrollToSection, sectionRef, viewportRef, trackRef }: { scrollToSection: (id: string, label: string) => void; sectionRef: RefObject<HTMLElement | null>; viewportRef: RefObject<HTMLDivElement | null>; trackRef: RefObject<HTMLDivElement | null> }) {
-  return <section ref={sectionRef} className="timeline-section" id="experience" aria-labelledby="experience-title"><div className="container"><div className="section-heading-row"><h2 id="experience-title">Timeline</h2><div className="heading-side"><SectionLabel>Experience</SectionLabel><p className="section-subheading timeline-hint">Scroll horizontally <span aria-hidden="true">→</span></p></div></div><div className="timeline-badges"><span>Education</span><span>Freelance</span></div><div className="timeline-viewport" ref={viewportRef} dir="ltr"><div className="timeline-track" ref={trackRef}><div className="timeline-progress" aria-hidden="true" /><div className="timeline-start" aria-hidden="true" />{timelineOrdered.map((entry, index) => <article className="timeline-entry" data-state={index === 0 ? 'current' : 'upcoming'} key={`${entry.date}-${entry.title}`}><div className="timeline-year">{entry.year}</div><div className="timeline-entry-body"><span className={`timeline-badge badge-${entry.badge.toLowerCase()}`}>{entry.badge}</span><h3>{entry.title}</h3><p className="timeline-role">{entry.role} <span>·</span> {entry.organization}</p><p>{entry.description}</p></div></article>)}<div className="timeline-end" aria-hidden="true"><span className="timeline-end-square" /><span className="timeline-end-label">NOW</span></div></div></div><div className="timeline-footer"><button className="timeline-cta" onClick={() => scrollToSection('contact', 'Contact')}>Start a conversation <ArrowUpRight /></button><span className="timeline-counter" data-timeline-counter aria-hidden="true">01 / {String(timelineOrdered.length).padStart(2, '0')}</span></div></div></section>;
+  const legend: TimelineBadge[] = ['Experience', 'Education', 'Certification', 'Achievement'];
+  return <section ref={sectionRef} className="timeline-section" id="experience" aria-labelledby="experience-title"><div className="container"><div className="section-heading-row"><h2 id="experience-title">Timeline</h2><div className="heading-side"><SectionLabel>Experience &amp; credentials</SectionLabel><p className="section-subheading timeline-hint">Newest first <span aria-hidden="true">·</span> Scroll <span aria-hidden="true">→</span></p></div></div><div className="timeline-badges" role="group" aria-label="Timeline categories">{legend.map((badge) => <span key={badge} className={`timeline-legend badge-${badge.toLowerCase()}`}>{badge}</span>)}</div><div className="timeline-viewport" ref={viewportRef} dir="ltr" tabIndex={0} role="region" aria-label="Timeline entries"><div className="timeline-track" ref={trackRef}><div className="timeline-progress" aria-hidden="true" /><div className="timeline-start" aria-hidden="true"><span className="timeline-start-square" /><span className="timeline-start-label">NOW</span></div>{timelineOrdered.map((entry, index) => <article className="timeline-entry" data-state={index === 0 ? 'current' : 'upcoming'} key={`${entry.date}-${entry.title}`}><div className="timeline-year">{entry.year}</div><div className="timeline-entry-body"><span className={`timeline-badge badge-${entry.badge.toLowerCase()}`}>{entry.badge}</span><h3>{entry.title}</h3><p className="timeline-role">{entry.role} <span>·</span> {entry.organization}</p><p>{entry.description}</p></div></article>)}<div className="timeline-end" aria-hidden="true"><span className="timeline-end-square" /><span className="timeline-end-label">2023</span></div></div></div><div className="timeline-footer"><button className="timeline-cta" onClick={() => scrollToSection('contact', 'Contact')}>Start a conversation <ArrowUpRight /></button><span className="timeline-counter" data-timeline-counter aria-hidden="true">01 / {String(timelineOrdered.length).padStart(2, '0')}</span></div></div></section>;
 }
 
+const certificationGroups = certificationCategoryOrder
+  .map((category: CertificationCategory) => ({
+    category,
+    items: certifications
+      .filter((cert) => cert.category === category)
+      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
+  }))
+  .filter((group) => group.items.length > 0);
+
 function CertificationsSection() {
-  const [activeCert, setActiveCert] = useState<(CertificationItem & { issuer: string }) | null>(null);
+  const [activeCert, setActiveCert] = useState<Certification | null>(null);
 
   useEffect(() => {
     if (!activeCert) return undefined;
@@ -1819,36 +1985,48 @@ function CertificationsSection() {
     <>
       <section className="ink-section certifications-section" id="certifications" aria-labelledby="certifications-title">
         <div className="container">
-          <div className="section-heading-row"><h2 id="certifications-title">Industry<br /><em>credentials</em></h2></div>
-          <div className="certification-grid">
-            {certifications.map((certification) => (
-              <article className="certification-card" key={certification.issuer}>
-                <h3>{certification.issuer}</h3>
-                <ul>
-                  {certification.items.map((item) => (
-                    <li key={item.label}>
-                      {item.image ? (
-                        <button
-                          type="button"
-                          className="cert-item-button"
-                          onClick={() => setActiveCert({ issuer: certification.issuer, ...item })}
-                          aria-haspopup="dialog"
-                        >
-                          <span aria-hidden="true">↳</span>{item.label}
-                        </button>
-                      ) : (
-                        <div className="cert-item-static">
-                          <span className="cert-item-label">{item.label}</span>
-                          {(item.status || item.issued) && (
-                            <span className="cert-item-meta">{[item.status, item.issued].filter(Boolean).join(' · ')}</span>
-                          )}
-                          {item.comingSoon && <span className="cert-item-coming-soon">Certificate Coming Soon</span>}
-                        </div>
-                      )}
+          <div className="section-heading-row">
+            <h2 id="certifications-title">Industry<br /><em>credentials</em></h2>
+            <div className="heading-side">
+              <SectionLabel>Credentials</SectionLabel>
+              <p className="section-subheading">Japan-relevant first.<br />Evidence where available.</p>
+            </div>
+          </div>
+          <div className="credentials-index">
+            {certificationGroups.map((group) => (
+              <section className="credential-group" key={group.category} aria-labelledby={`credential-group-${categorySlug(group.category)}`}>
+                <div className="credential-group-head">
+                  <h3 id={`credential-group-${categorySlug(group.category)}`}>{group.category}</h3>
+                  <span className="credential-group-count">{String(group.items.length).padStart(2, '0')}</span>
+                </div>
+                <ul className="credential-list">
+                  {group.items.map((cert) => (
+                    <li className="credential-row" key={cert.id}>
+                      <div className="credential-main">
+                        <span className="credential-title">{cert.title}</span>
+                        <span className="credential-meta">
+                          {cert.issuer} <span aria-hidden="true">·</span> {formatCertDate(cert.date)}
+                          {cert.credentialId ? ` · ID ${cert.credentialId}` : ''}
+                        </span>
+                      </div>
+                      <div className="credential-evidence">
+                        {cert.status && <span className="credential-status">{cert.status}</span>}
+                        {cert.comingSoon && <span className="credential-coming-soon">Certificate coming soon</span>}
+                        {cert.image && (
+                          <button type="button" className="credential-preview" onClick={() => setActiveCert(cert)} aria-haspopup="dialog">
+                            Preview
+                          </button>
+                        )}
+                        {cert.pdf && (
+                          <a className="credential-pdf" href={cert.pdf} target="_blank" rel="noreferrer" aria-label={`Open ${cert.title} certificate PDF in a new tab`}>
+                            PDF <ArrowUpRight />
+                          </a>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ul>
-              </article>
+              </section>
             ))}
           </div>
         </div>
@@ -1858,7 +2036,7 @@ function CertificationsSection() {
   );
 }
 
-function CertModal({ cert, close }: { cert: CertificationItem & { issuer: string }; close: () => void }) {
+function CertModal({ cert, close }: { cert: Certification; close: () => void }) {
   const titleId = useId();
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [failed, setFailed] = useState(false);
@@ -1873,31 +2051,34 @@ function CertModal({ cert, close }: { cert: CertificationItem & { issuer: string
         <div className="inspection-chrome">
           <span className="palette-lights" aria-hidden="true"><i /><i /><i /></span>
           <span>CREDENTIAL / {cert.issuer}</span>
-          <button ref={closeButtonRef} className="inspection-close" onClick={close} aria-label="Close certificate dialog">×</button>
+          <button ref={closeButtonRef} className="inspection-close" onClick={close}><span aria-hidden="true">×</span><span className="sr-only">Close certificate dialog</span></button>
         </div>
         <div className="inspection-content cert-content">
-          <h2 id={titleId}>{cert.label}</h2>
-          {cert.status && (
-            <div className="inspection-meta"><span>Status</span><p>{cert.status}</p></div>
-          )}
-          {cert.issued && (
-            <div className="inspection-meta"><span>Issued</span><p>{cert.issued}</p></div>
-          )}
+          <h2 id={titleId}>{cert.title}</h2>
+          <dl className="cert-meta">
+            <div><dt>Issuer</dt><dd>{cert.issuer}</dd></div>
+            <div><dt>Date</dt><dd>{formatCertDate(cert.date)}</dd></div>
+            {cert.credentialId && <div><dt>Credential ID</dt><dd>{cert.credentialId}</dd></div>}
+            {cert.status && <div><dt>Status</dt><dd>{cert.status}</dd></div>}
+          </dl>
           {!cert.image ? (
-            <p className="cert-placeholder">Certificate Coming Soon</p>
+            <p className="cert-placeholder">{cert.comingSoon ? 'Certificate coming soon' : 'No preview available.'}</p>
           ) : failed ? (
             <p className="cert-placeholder">Certificate preview unavailable.</p>
           ) : (
-            <img className="cert-image no-copy-img" src={cert.image} alt={`${cert.label} certificate`} draggable={false} onError={() => setFailed(true)} />
+            <img className="cert-image no-copy-img" src={cert.image} alt={`${cert.title} certificate`} loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
           )}
-          <button className="inspection-action" onClick={close}>Close credential <span aria-hidden="true">↗</span></button>
+          <div className="cert-actions">
+            {cert.pdf && <a className="inspection-action cert-pdf" href={cert.pdf} target="_blank" rel="noreferrer">Open PDF <span aria-hidden="true">↗</span></a>}
+            <button className="inspection-action" onClick={close}>Close credential <span aria-hidden="true">↗</span></button>
+          </div>
         </div>
       </section>
     </div>
   );
 }
 
-function InspectionModal({ project, close }: { project: Project; close: () => void }) {
+function InspectionModal({ project, close, openCaseStudy }: { project: Project; close: () => void; openCaseStudy: (project: Project) => void }) {
   const titleId = useId();
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -1917,7 +2098,50 @@ function InspectionModal({ project, close }: { project: Project; close: () => vo
     };
   }, []);
 
-  return <div className="inspection-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }} onWheel={(event) => event.stopPropagation()}><section className="inspection-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}><div className="inspection-chrome"><span className="palette-lights" aria-hidden="true"><i /><i /><i /></span><span>CASE FILE / {project.number}</span><button ref={closeButtonRef} className="inspection-close" onClick={close} aria-label="Close inspection dialog">×</button></div><div className="inspection-content"><StatusBadge status={project.status} /><h2 id={titleId}>{project.title}</h2>{project.subtitle && <p className="inspection-subtitle">{project.subtitle}</p>}{project.impact && <div className="inspection-meta"><span>Impact</span><p>{project.impact}</p></div>}{project.stack.length > 0 && <div className="inspection-meta"><span>Stack</span><p>{project.stack.join(' / ')}</p></div>}{project.details.length > 0 && <ul className="inspection-details">{project.details.map((detail) => <li key={detail}>{detail}</li>)}</ul>}<button className="inspection-action" onClick={close}>Close case file <span aria-hidden="true">↗</span></button></div></section></div>;
+  return <div className="inspection-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }} onWheel={(event) => event.stopPropagation()}><section className="inspection-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}><div className="inspection-chrome"><span className="palette-lights" aria-hidden="true"><i /><i /><i /></span><span>CASE FILE / {project.number}</span><button ref={closeButtonRef} className="inspection-close" onClick={close}><span aria-hidden="true">×</span><span className="sr-only">Close inspection dialog</span></button></div><div className="inspection-content"><StatusBadge status={project.status} /><h2 id={titleId}>{project.title}</h2>{project.subtitle && <p className="inspection-subtitle">{project.subtitle}</p>}<div className="inspection-meta"><span>Role</span><p>{project.role} · {project.year}</p></div>{project.outcome && <div className="inspection-meta"><span>Outcome</span><p>{project.outcome}</p></div>}{project.stack.length > 0 && <div className="inspection-meta"><span>Stack</span><p>{project.stack.join(' / ')}</p></div>}{project.details.length > 0 && <ul className="inspection-details">{project.details.map((detail) => <li key={detail}>{detail}</li>)}</ul>}<div className="inspection-actions">{project.caseStudy && <button className="inspection-action" onClick={() => openCaseStudy(project)}>Read full case study <span aria-hidden="true">↗</span></button>}<button className="inspection-action" onClick={close}>Close case file <span aria-hidden="true">↗</span></button></div></div></section></div>;
+}
+
+function CaseStudyPage({ project, nextProject, onHome, onBack, onOpenProject }: { project: Project & { caseStudy: ProjectCaseStudy }; nextProject: (Project & { caseStudy: ProjectCaseStudy }) | null; onHome: () => void; onBack: () => void; onOpenProject: (project: Project) => void }) {
+  const titleId = useId();
+  const study = project.caseStudy;
+  return (
+    <main className="case-study" aria-labelledby={titleId}>
+      <div className="container">
+        <nav className="case-breadcrumb" aria-label="Breadcrumb">
+          <a href="/" onClick={(event) => { event.preventDefault(); onHome(); }}>JEDV<span aria-hidden="true">_</span></a>
+          <span aria-hidden="true">/</span>
+          <a href="/#projects" onClick={(event) => { event.preventDefault(); onBack(); }}>Projects</a>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">{project.title}</span>
+        </nav>
+        <article>
+          <header className="case-header">
+            <div className="case-kicker"><StatusBadge status={project.status} /><span>{project.year}</span><span>{project.role}</span></div>
+            <h1 id={titleId}>{project.title}</h1>
+            <p className="case-deck">{project.subtitle}</p>
+            <dl className="case-meta">
+              <div><dt>Role</dt><dd>{project.role}</dd></div>
+              <div><dt>Year</dt><dd>{project.year}</dd></div>
+              <div><dt>Stack</dt><dd>{project.stack.join(' / ')}</dd></div>
+              <div><dt>Outcome</dt><dd>{project.outcome}</dd></div>
+            </dl>
+          </header>
+          <div className="case-body">
+            <section className="case-section"><h2>Context</h2><p>{study.context}</p></section>
+            <section className="case-section"><h2>Constraints</h2><ul>{study.constraints.map((item) => <li key={item}>{item}</li>)}</ul></section>
+            <section className="case-section"><h2>Approach</h2><ul>{study.approach.map((item) => <li key={item}>{item}</li>)}</ul></section>
+            <section className="case-section"><h2>Decisions</h2><ul>{study.decisions.map((item) => <li key={item}>{item}</li>)}</ul></section>
+            <section className="case-section"><h2>Outcome</h2><p>{project.outcome}</p></section>
+            <section className="case-section"><h2>Evidence</h2><p>{study.evidence}</p></section>
+          </div>
+          <footer className="case-footer">
+            <a href="/#projects" onClick={(event) => { event.preventDefault(); onBack(); }}>← All projects</a>
+            {nextProject && <a href={`/projects/${nextProject.id}`} onClick={(event) => { event.preventDefault(); onOpenProject(nextProject); }}>Next: {nextProject.title} <span aria-hidden="true">→</span></a>}
+          </footer>
+        </article>
+      </div>
+    </main>
+  );
 }
 
 function CommandPalette({ inputRef, query, setQuery, selectedCommand, setSelectedCommand, commands, onKeyDown, close }: { inputRef: React.RefObject<HTMLInputElement | null>; query: string; setQuery: (value: string) => void; selectedCommand: number; setSelectedCommand: (value: number) => void; commands: PaletteCommand[]; onKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void; close: () => void }) {
@@ -1946,7 +2170,7 @@ function CommandPalette({ inputRef, query, setQuery, selectedCommand, setSelecte
       ?.scrollIntoView({ block: 'nearest' });
   }, [selectedCommand, commands.length]);
 
-  return <div className="palette-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}><section className="command-palette" role="dialog" aria-modal="true" aria-labelledby={labelId}><div className="palette-chrome"><span className="palette-lights" aria-hidden="true"><i /><i /><i /></span><span id={labelId}>JEDV COMMAND PALETTE</span><button className="palette-close" onClick={close} aria-label="Close command palette">Esc</button></div><div className="palette-input-row"><span aria-hidden="true" className="palette-prompt">›</span><input ref={inputRef} value={query} onChange={(event) => { setQuery(event.target.value); setSelectedCommand(0); }} onKeyDown={onKeyDown} placeholder="Type a command or search…" aria-label="Search commands" role="combobox" aria-controls="command-list" aria-autocomplete="list" aria-expanded="true" /><kbd>ESC</kbd></div><div ref={listRef} onScroll={updateFades} className={`command-list${fadeTop ? ' can-fade-top' : ''}${fadeBottom ? ' can-fade-bottom' : ''}`} id="command-list" role="listbox" aria-label="Commands">{commands.length === 0 ? <p className="empty-command">No matching command. Try a section, project, or action.</p> : commands.map((command, index) => <button className={`command-row ${selectedCommand === index ? 'is-selected' : ''}`} key={command.id} role="option" aria-selected={selectedCommand === index} onMouseEnter={() => setSelectedCommand(index)} onClick={command.action}><span className="command-icon" aria-hidden="true">{command.group === 'Projects' ? '▣' : command.group === 'Actions' ? '↯' : '→'}</span><span className="command-label"><strong>{command.label}</strong><small>{command.group}</small></span><span className="command-hint">{command.hint}</span></button>)}</div><div className="palette-footer"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>↵</kbd> select</span><span><kbd>esc</kbd> close</span></div></section></div>;
+  return <div className="palette-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}><section className="command-palette" role="dialog" aria-modal="true" aria-labelledby={labelId}><div className="palette-chrome"><span className="palette-lights" aria-hidden="true"><i /><i /><i /></span><span id={labelId}>JEDV COMMAND PALETTE</span><button className="palette-close" onClick={close}>Esc<span className="sr-only"> — close command palette</span></button></div><div className="palette-input-row"><span aria-hidden="true" className="palette-prompt">›</span><input ref={inputRef} value={query} onChange={(event) => { setQuery(event.target.value); setSelectedCommand(0); }} onKeyDown={onKeyDown} placeholder="Type a command or search…" aria-label="Search commands" role="combobox" aria-controls="command-list" aria-autocomplete="list" aria-expanded="true" /><kbd>ESC</kbd></div><div ref={listRef} onScroll={updateFades} className={`command-list${fadeTop ? ' can-fade-top' : ''}${fadeBottom ? ' can-fade-bottom' : ''}`} id="command-list" role="listbox" aria-label="Commands">{commands.length === 0 ? <p className="empty-command">No matching command. Try a section, project, or action.</p> : commands.map((command, index) => <button className={`command-row ${selectedCommand === index ? 'is-selected' : ''}`} key={command.id} role="option" aria-selected={selectedCommand === index} onMouseEnter={() => setSelectedCommand(index)} onClick={command.action}><span className="command-icon" aria-hidden="true">{command.group === 'Projects' ? '▣' : command.group === 'Actions' ? '↯' : '→'}</span><span className="command-label"><strong>{command.label}</strong><small>{command.group}</small></span><span className="command-hint">{command.hint}</span></button>)}</div><div className="palette-footer"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>↵</kbd> select</span><span><kbd>esc</kbd> close</span></div></section></div>;
 }
 
 export default App;

@@ -1,28 +1,44 @@
-# John Eduard De Villa — Full-Stack Developer Portfolio
+# John Eduard De Villa — Data Engineering, Backend & IT Portfolio
 
 > Portfolio of John Eduard De Villa, a full-stack developer in Nasugbu,
-> Batangas, Philippines. 4th-year BSIT (Business Analytics) student shipping
-> production systems for real clients — 7 systems shipped for 5 clients.
+> Batangas, Philippines. Focused on data engineering, backend systems, and IT.
+> 7 systems shipped for 5 clients. Open to opportunities in Japan.
 
 ## What I build
 
 - HILOM EHR: electronic health records, live pilot for a Nasugbu medical
-  center (28+ tables, JWT auth, AES-256-GCM field-level encryption).
+  center (React, Node.js, Express.js, MySQL, Docker; 28+ tables, JWT auth,
+  AES-256-GCM field-level encryption). Case study:
+  https://jedvportfolio.vercel.app/projects/hilom-ehr
 - LayRate: offline poultry-farm egg-production monitoring on Raspberry Pi 5 +
-  Arduino (capstone, SARIMA/XGBoost forecasting in development).
+  Arduino (capstone; SARIMA/XGBoost forecasting in development). Case study:
+  https://jedvportfolio.vercel.app/projects/layrate
+- CHS SC–UIM: committee-based document management and request tracking for the
+  College of Health Sciences Student Council (Laravel, PHP, MySQL,
+  JavaScript; in development). Case study:
+  https://jedvportfolio.vercel.app/projects/chs-sc-uim
 - Talent Scout AI: job-matching platform for the Nasugbu job market.
 - HairConnect: AI hairstyle recommendations + barbershop/salon ratings.
 - J&R Photography Studio: booking & scheduling system (live client).
 - Plant Selling & Management System: Java desktop POS & inventory.
 - Library, Grading & Gym Management Systems: commissioned C# desktop apps.
 - Student Portal: grade management with JasperReports academic documents.
-- CHS SC–UIM: committee-based document management and request tracking for
-  the College of Health Sciences Student Council (in development).
 
 ## Stack
 
-React, React Native (Expo), Next.js, Node.js, Laravel, CodeIgniter, MySQL,
-MariaDB, SQLite, Docker, Railway, Vercel, Power BI, Tableau.
+React, React Native (Expo), Next.js, Node.js, Express.js, Laravel,
+CodeIgniter, MySQL, MariaDB, SQLite, Docker, Railway, Vercel, Power BI,
+Tableau, Python (SARIMA, XGBoost).
+
+## Credentials
+
+- PhilNITS IT Passport Examination (IP) — Passed, October 2026. Certificate
+  coming soon.
+- Microsoft IT Specialist: Data Analytics; Databases; Device Configuration
+  and Management (Windows 10).
+- Cisco Networking Academy: CCNA Switching, Routing, and Wireless Essentials;
+  AI Fundamentals with IBM SkillsBuild; Data Analytics Essentials;
+  Introduction to Data Science.
 
 ## Links
 
@@ -30,6 +46,7 @@ MariaDB, SQLite, Docker, Railway, Vercel, Power BI, Tableau.
 - Projects: https://jedvportfolio.vercel.app/#projects
 - Experience: https://jedvportfolio.vercel.app/#experience
 - Certifications: https://jedvportfolio.vercel.app/#certifications
-- Contact: https://jedvportfolio.vercel.app/#contact
+- Résumé: https://jedvportfolio.vercel.app/resume/Joed_De_Villa_Resume.pdf
 - GitHub: https://github.com/23-74173-cpu
+- LinkedIn: https://www.linkedin.com/in/john-eduard-de-villa-78689935a/
 - Email: johneduarddevilla09@gmail.com

@@ -23,6 +23,7 @@ export const KNOWN_SECTIONS = [
 export type RouteState =
   | { kind: 'home' }
   | { kind: 'section'; id: string; label: string }
+  | { kind: 'project'; slug: string }
   | { kind: 'missing'; path: string };
 
 export function parseRoute(pathname?: string): RouteState {
@@ -31,6 +32,11 @@ export function parseRoute(pathname?: string): RouteState {
     : (typeof window !== 'undefined' ? window.location.pathname : '/');
   const slug = raw.replace(/^\/+|\/+$/g, '').toLowerCase();
   if (!slug) return { kind: 'home' };
+  const segments = slug.split('/').filter(Boolean);
+  if (segments[0] === 'projects' && segments.length === 2) {
+    return { kind: 'project', slug: segments[1] };
+  }
+  if (segments.length > 1) return { kind: 'missing', path: `/${slug}` };
   const found = KNOWN_SECTIONS.find((section) => section.slug === slug);
   if (found) return { kind: 'section', id: found.id, label: found.label };
   return { kind: 'missing', path: `/${slug}` };
@@ -54,10 +60,12 @@ export function levenshtein(a: string, b: string): number {
 export function closestSection(path: string): { slug: string; label: string } | null {
   const slug = path.replace(/^\/+|\/+$/g, '').toLowerCase();
   if (!slug) return null;
+  // A missing case-study slug should still point back to the project index.
+  const normalized = slug.startsWith('projects/') ? 'projects' : slug;
   let best: { slug: string; label: string } | null = null;
   let bestDistance = Infinity;
   for (const section of KNOWN_SECTIONS) {
-    const distance = levenshtein(slug, section.slug);
+    const distance = levenshtein(normalized, section.slug);
     if (distance < bestDistance) {
       bestDistance = distance;
       best = { slug: section.slug, label: section.label };
