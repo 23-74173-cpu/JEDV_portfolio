@@ -580,7 +580,7 @@ export const timeline: TimelineEntry[] = [
 ];
 
 export type CertificationCategory =
-  | 'Japan & IT Fundamentals'
+  | 'IT Fundamentals & Management'
   | 'Data & Analytics'
   | 'Systems & Networking'
   | 'AI'
@@ -604,7 +604,7 @@ export type Certification = {
 };
 
 export const certificationCategoryOrder: CertificationCategory[] = [
-  'Japan & IT Fundamentals',
+  'IT Fundamentals & Management',
   'Data & Analytics',
   'Systems & Networking',
   'AI',
@@ -615,9 +615,9 @@ export const certifications: Certification[] = [
   {
     id: 'philnits-ip',
     title: 'IT Passport Examination (IP)',
-    issuer: 'PhilNITS',
+    issuer: 'PhilNITS / ITPEC',
     date: '2026-10',
-    category: 'Japan & IT Fundamentals',
+    category: 'IT Fundamentals & Management',
     status: 'Passed',
     comingSoon: true,
   },

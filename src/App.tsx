@@ -2035,7 +2035,7 @@ function CertificationsSection() {
                       </div>
                       <div className="credential-evidence">
                         {cert.status && <span className="credential-status">{cert.status}</span>}
-                        {cert.comingSoon && <span className="credential-coming-soon">Certificate coming soon</span>}
+                        {cert.comingSoon && <span className="credential-coming-soon">Certificate Pending</span>}
                         {cert.image && (
                           <button type="button" className="credential-preview" onClick={() => setActiveCert(cert)} aria-haspopup="dialog">
                             Preview
@@ -2086,7 +2086,7 @@ function CertModal({ cert, close }: { cert: Certification; close: () => void }) 
             {cert.status && <div><dt>Status</dt><dd>{cert.status}</dd></div>}
           </dl>
           {!cert.image ? (
-            <p className="cert-placeholder">{cert.comingSoon ? 'Certificate coming soon' : 'No preview available.'}</p>
+            <p className="cert-placeholder">{cert.comingSoon ? 'Certificate Pending' : 'No preview available.'}</p>
           ) : failed ? (
             <p className="cert-placeholder">Certificate preview unavailable.</p>
           ) : (
