@@ -382,11 +382,11 @@ function App({ initialPath }: { initialPath?: string } = {}) {
   // while the smooth scroll is still traveling.
   const spyLockRef = useRef(false);
   const spyTimerRef = useRef(0);
-  const lockSpy = (navId: string) => {
+  const lockSpy = (navId: string, duration = 800) => {
     setActiveSection(navId);
     spyLockRef.current = true;
     window.clearTimeout(spyTimerRef.current);
-    spyTimerRef.current = window.setTimeout(() => { spyLockRef.current = false; }, 800);
+    spyTimerRef.current = window.setTimeout(() => { spyLockRef.current = false; }, duration);
   };
 
   const notify = (message: string) => {
@@ -416,16 +416,40 @@ function App({ initialPath }: { initialPath?: string } = {}) {
       }
       return;
     }
-    lockSpy(navSectionFor[id] ?? id);
-    // Immediate jump — no GSAP scrub / smooth delay.
+    lockSpy(navSectionFor[id] ?? id, reducedMotion ? 800 : 1200);
     // Single shared value: measured sticky header height (69px fallback).
     const headerOffset = Math.ceil(document.querySelector('.site-header')?.getBoundingClientRect().height ?? 69);
     const top = el.getBoundingClientRect().top + window.scrollY - headerOffset + 1;
-    window.scrollTo({ top, behavior: 'auto' });
-    // Force ScrollTrigger to sync immediately instead of scrubbing
+    // Keep pin geometry current before traveling. This is safe here because
+    // the target is measured from the live document offset, not from a
+    // previously cached pin start.
     ScrollTrigger.refresh();
-    // Nudge GSAP ticker to update pins without easing lag
-    gsap.delayedCall(0.02, () => ScrollTrigger.update());
+    if (reducedMotion) {
+      window.scrollTo({ top, behavior: 'auto' });
+      ScrollTrigger.update();
+    } else {
+      // Animate the page scroll instead of snapping. Disable native smooth
+      // scrolling while GSAP owns the position; otherwise every programmatic
+      // write is smoothed again by the browser and the tween stalls.
+      gsap.killTweensOf(window);
+      const html = document.documentElement;
+      const previousScrollBehavior = html.style.scrollBehavior;
+      html.style.scrollBehavior = 'auto';
+      const restoreScrollBehavior = () => {
+        html.style.scrollBehavior = previousScrollBehavior;
+      };
+      gsap.to(window, {
+        duration: 0.9,
+        ease: 'power3.inOut',
+        scrollTo: { y: top, autoKill: false },
+        overwrite: true,
+        onComplete: () => {
+          restoreScrollBehavior();
+          ScrollTrigger.update();
+        },
+        onInterrupt: restoreScrollBehavior,
+      });
+    }
     setMobileNavOpen(false);
     setPaletteOpen(false);
   };
@@ -1531,12 +1555,12 @@ function App({ initialPath }: { initialPath?: string } = {}) {
           <div className="hero-grid" aria-hidden="true" />
           <div className="container hero-content">
             <div className="hero-copy reveal-on-load">
-              <div className="hero-kicker"><span>Open to data engineering, backend &amp; IT roles</span>{' '}<span className="kicker-rule" />{' '}<span>Japan opportunities welcome</span></div>
+              <div className="hero-kicker"><span>Open to data engineering, backend &amp; IT roles</span></div>
               <p className="hero-index">7 / SYSTEMS SHIPPED <span>·</span> 5 / CLIENTS SERVED</p>
               <p className="hero-focus">DATA ENGINEERING <span>·</span> BACKEND <span>·</span> IT</p>
               <h1 id="hero-title">John Eduard<br /><em>De Villa</em></h1>
               <div className="hero-role"><span>Full-stack Developer · Data engineering, backend &amp; IT</span><span className="hero-location">Nasugbu, Batangas, Philippines</span></div>
-              <p className="hero-intro">7 systems shipped for 5 clients. HILOM EHR encrypts 28 tables with AES-256-GCM for a live medical center. From auth workflows to offline poultry sensors, I own the stack solo, end-to-end, while finishing my BSIT. Open to data engineering, backend, and IT roles, including opportunities in Japan.</p>
+              <p className="hero-intro">7 systems shipped for 5 clients. HILOM EHR encrypts 28 tables with AES-256-GCM for a live medical center. From auth workflows to offline poultry sensors, I own the stack solo, end-to-end, while finishing my BSIT. Open to data engineering, backend, and IT roles.</p>
               <a className="hero-credential" href="#certifications" onClick={(event) => { event.preventDefault(); scrollToSection('certifications', 'Certifications'); }}>
                 <span className="hero-credential-dot" aria-hidden="true" />
                 <strong>PhilNITS IT Passport Examination (IP)</strong>{' '}
@@ -1561,7 +1585,7 @@ function App({ initialPath }: { initialPath?: string } = {}) {
               <div><h2 id="about-title">What I do &amp;<br /><em>how I work</em></h2></div>
             </div>
             <div className="about-layout">
-              <div className="about-statement"><p>I build data-heavy systems people depend on. HILOM handles patient records. LayRate counts eggs without internet. I design the schema, write the auth, wire the sensor, and answer for it. I do this solo while finishing my BSIT. Focused on data engineering, backend, and IT roles, including opportunities in Japan.</p></div>
+              <div className="about-statement"><p>I build data-heavy systems people depend on. HILOM handles patient records. LayRate counts eggs without internet. I design the schema, write the auth, wire the sensor, and answer for it. I do this solo while finishing my BSIT. Focused on data engineering, backend, and IT roles.</p></div>
               <div className="about-approach"><p>I scope, schema-design, build, and ship myself. To move fast without cutting corners I run an AI-assisted loop: <strong>Opencode</strong> for codebase analysis, <strong>Claude Code</strong> for implementation, <strong>Cursor</strong> for review. I verify everything manually. Same hands wire the hardware: Linux Hyprland/Omarchy, Raspberry Pi 5 + Arduino (DHT22, IR break-beam) for the farm.</p></div>
               <StatusPanel />
             </div>
@@ -1607,7 +1631,7 @@ function App({ initialPath }: { initialPath?: string } = {}) {
           <div className="container contact-layout">
             <div><h2 id="contact-title">Let’s talk about<br /><em>your system</em></h2></div>
             <div className="contact-copy">
-              <p>If you have a data-heavy system, backend service, or IT problem that needs shipping, email me with what it has to do and when it has to work. Open to opportunities in Japan.</p>
+              <p>If you have a data-heavy system, backend service, or IT problem that needs shipping, email me with what it has to do and when it has to work.</p>
               <button className="email-button" onClick={copyEmail} aria-label={`Copy email address: mailto:// ${email}`}><span className="email-prefix">mailto://</span>{email}<ArrowUpRight /></button>
               <div className="contact-meta">
                 <span>Nasugbu, Batangas, Philippines</span>
@@ -1924,7 +1948,7 @@ function GitHubActivity() {
 }
 
 function StatusPanel() {
-  return <div className="status-panel"><dl><div><dt>Education</dt><dd>4th-year BSIT, Business Analytics<br />Batangas State University, ARASOF Nasugbu</dd></div><div><dt>Focus</dt><dd>Data engineering · Backend · IT</dd></div><div><dt>Japan</dt><dd>Open to opportunities</dd></div><div><dt>Location</dt><dd>Nasugbu, Batangas, Philippines</dd></div><div><dt>Workflow</dt><dd>Solo, end-to-end, AI-assisted</dd></div></dl></div>;
+  return <div className="status-panel"><dl><div><dt>Education</dt><dd>4th-year BSIT, Business Analytics<br />Batangas State University, ARASOF Nasugbu</dd></div><div><dt>Focus</dt><dd>Data engineering · Backend · IT</dd></div><div><dt>Location</dt><dd>Nasugbu, Batangas, Philippines</dd></div><div><dt>Workflow</dt><dd>Solo, end-to-end, AI-assisted</dd></div></dl></div>;
 }
 
 function SkillGroup({ label, items }: { label: string; items: SkillItem[] }) {

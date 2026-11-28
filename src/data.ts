@@ -490,11 +490,31 @@ export const timeline: TimelineEntry[] = [
   {
     year: '2026',
     date: '2026-05-25',
-    title: 'Microsoft IT Specialist Credentials',
+    title: 'Microsoft IT Specialist: Data Analytics',
     role: 'Microsoft',
-    organization: 'Industry credentials',
+    organization: 'Industry credential',
     description:
-      'Data Analytics (May 2026), Device Configuration and Management (Dec 2025), Databases (May 2025). Applied directly to HILOM schema design and encrypted field queries.',
+      'Data Analytics (May 2026). Applied directly to HILOM schema design and encrypted field queries.',
+    badge: 'Certification',
+  },
+  {
+    year: '2025',
+    date: '2025-12-15',
+    title: 'Microsoft IT Specialist: Device Configuration and Management (Windows 10)',
+    role: 'Microsoft',
+    organization: 'Industry credential',
+    description:
+      'Device Configuration and Management (Windows 10) (Dec 2025).',
+    badge: 'Certification',
+  },
+  {
+    year: '2025',
+    date: '2025-05-14',
+    title: 'Microsoft IT Specialist: Databases',
+    role: 'Microsoft',
+    organization: 'Industry credential',
+    description:
+      'Databases (May 2025). Applied directly to HILOM schema design and encrypted field queries.',
     badge: 'Certification',
   },
   {

@@ -7,7 +7,7 @@ export const resumeText = [
   email,
   '',
   'PROFILE',
-  'I build data-heavy systems end to end, from schema and auth to sensor pipelines and reporting. Focused on data engineering, backend, and IT roles, including opportunities in Japan. PhilNITS IT Passport Examination (IP) passer, October 2026.',
+  'I build data-heavy systems end to end, from schema and auth to sensor pipelines and reporting. Focused on data engineering, backend, and IT roles. PhilNITS IT Passport Examination (IP) passer, October 2026.',
   '',
   'EDUCATION',
   '4th-year BSIT, Business Analytics, Batangas State University, ARASOF Nasugbu',

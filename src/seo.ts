@@ -4,7 +4,7 @@ import type { Project, ProjectCaseStudy } from './data';
 export const SITE_URL = 'https://jedvportfolio.vercel.app';
 export const HOME_TITLE = 'John Eduard De Villa — Data Engineering, Backend & IT Portfolio';
 export const HOME_DESCRIPTION =
-  'Portfolio of John Eduard De Villa, a full-stack developer focused on data engineering, backend systems, and IT. Builder of HILOM EHR, LayRate IoT monitoring, and CHS SC–UIM. Open to opportunities in Japan.';
+  'Portfolio of John Eduard De Villa, a full-stack developer focused on data engineering, backend systems, and IT. Builder of HILOM EHR, LayRate IoT monitoring, and CHS SC–UIM.';
 
 export type CaseStudyProject = Project & { caseStudy: ProjectCaseStudy };
 
