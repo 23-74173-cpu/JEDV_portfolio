@@ -179,7 +179,7 @@ const railItems = [
   { id: 'contact', label: 'Contact' },
 ];
 
-const filters: Array<'All' | ProjectCategory> = ['All', 'Data Engineering', 'Backend', 'Web', 'Desktop'];
+const filters: Array<'All' | ProjectCategory> = ['All', 'Backend', 'Web', 'Desktop'];
 
 const CERT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
