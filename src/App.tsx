@@ -428,27 +428,9 @@ function App({ initialPath }: { initialPath?: string } = {}) {
       window.scrollTo({ top, behavior: 'auto' });
       ScrollTrigger.update();
     } else {
-      // Animate the page scroll instead of snapping. Disable native smooth
-      // scrolling while GSAP owns the position; otherwise every programmatic
-      // write is smoothed again by the browser and the tween stalls.
-      gsap.killTweensOf(window);
-      const html = document.documentElement;
-      const previousScrollBehavior = html.style.scrollBehavior;
-      html.style.scrollBehavior = 'auto';
-      const restoreScrollBehavior = () => {
-        html.style.scrollBehavior = previousScrollBehavior;
-      };
-      gsap.to(window, {
-        duration: 0.9,
-        ease: 'power3.inOut',
-        scrollTo: { y: top, autoKill: false },
-        overwrite: true,
-        onComplete: () => {
-          restoreScrollBehavior();
-          ScrollTrigger.update();
-        },
-        onInterrupt: restoreScrollBehavior,
-      });
+      // Native smooth scroll — no GSAP tween on section jumps.
+      window.scrollTo({ top, behavior: 'smooth' });
+      ScrollTrigger.update();
     }
     setMobileNavOpen(false);
     setPaletteOpen(false);
@@ -2041,11 +2023,6 @@ function CertificationsSection() {
                             Preview
                           </button>
                         )}
-                        {cert.pdf && (
-                          <a className="credential-pdf" href={cert.pdf} target="_blank" rel="noreferrer" aria-label={`Open ${cert.title} certificate PDF in a new tab`}>
-                            PDF <ArrowUpRight />
-                          </a>
-                        )}
                       </div>
                     </li>
                   ))}
@@ -2093,7 +2070,6 @@ function CertModal({ cert, close }: { cert: Certification; close: () => void }) 
             <img className="cert-image no-copy-img" src={cert.image} alt={`${cert.title} certificate`} loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
           )}
           <div className="cert-actions">
-            {cert.pdf && <a className="inspection-action cert-pdf" href={cert.pdf} target="_blank" rel="noreferrer">Open PDF <span aria-hidden="true">↗</span></a>}
             <button className="inspection-action" onClick={close}>Close credential <span aria-hidden="true">↗</span></button>
           </div>
         </div>

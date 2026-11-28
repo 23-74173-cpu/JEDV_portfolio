@@ -265,7 +265,7 @@ kbd { font-family: var(--mono); font-size: 0.85em; letter-spacing: 0.03em; }
   font-family: var(--mono); font-size: var(--text-sm);
   text-transform: uppercase; letter-spacing: 0.1em;
   padding: 6px 0;
-  transition: color 0.2s ease;
+  transition: color 0.2s ease, transform 0.1s ease;
   white-space: nowrap;
 }
 .desktop-nav button::after {
@@ -274,6 +274,7 @@ kbd { font-family: var(--mono); font-size: 0.85em; letter-spacing: 0.03em; }
 }
 .desktop-nav button:hover, .desktop-nav button.active { color: var(--text); }
 .desktop-nav button.active::after { right: 0; }
+.desktop-nav button:active { transform: scale(0.96); }
 .jump-button {
   display: inline-flex; align-items: center; gap: 8px;
   height: var(--header-control-h); line-height: 1;
@@ -751,14 +752,14 @@ body.timeline-pin-active .section-rail { display: none; }
 .credential-evidence { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; color: var(--text-muted); font-family: var(--mono); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.08em; }
 .credential-status { color: var(--text); }
 .credential-coming-soon { color: var(--text-faint); }
-.credential-preview, .credential-pdf {
+.credential-preview {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 0 0 2px; border: 0; border-bottom: 1px solid var(--border-strong);
   background: transparent; color: var(--text-muted);
   font: inherit; text-transform: inherit; letter-spacing: inherit;
   text-decoration: none; cursor: pointer;
 }
-.credential-preview:hover, .credential-pdf:hover { color: var(--text); border-color: var(--text); }
+.credential-preview:hover { color: var(--text); border-color: var(--text); }
 .cert-backdrop { padding: 24px; }
 .cert-dialog { width: min(1000px, 100%); max-height: calc(100vh - 48px); overflow: auto; }
 .cert-content { padding: 26px 26px 22px; }
