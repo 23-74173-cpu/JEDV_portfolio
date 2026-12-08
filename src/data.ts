@@ -22,12 +22,19 @@ export type Project = {
   status: ProjectStatus;
   title: string;
   subtitle: string;
+  /** Concise, complete card summary. Full history stays in `details`/caseStudy. */
+  summary: string;
+  /** Short card-only line; `summary` is used when omitted. */
+  tagline?: string;
+  /** Optional three-stage inline diagram; a generic system flow is used when omitted. */
+  visual?: { label: string; nodes: [string, string, string] };
   role: string;
   year: string;
   categories: ProjectCategory[];
   featured?: boolean;
   details: string[];
   outcome: string;
+  metrics?: Array<{ value: string; label: string }>;
   stack: string[];
   /** Full case study for the strongest projects. Omit for short case files. */
   caseStudy?: ProjectCaseStudy;
@@ -200,6 +207,9 @@ export const projects: Project[] = [
     status: 'Shipped',
     title: 'HILOM EHR',
     subtitle: 'Electronic Health Records System. Live pilot, Nasugbu medical center',
+    summary: 'Electronic health records for a live Nasugbu medical center pilot, with a 28-table encrypted schema, role-based auth, and audit logging.',
+    tagline: 'Live-pilot EHR with field-level encryption, role-based access, and auditable patient workflows.',
+    visual: { label: 'RECORD FLOW', nodes: ['PATIENT', 'AES STORE', 'AUDIT LOG'] },
     role: 'Full-stack Developer / Solo owner',
     year: '2025–2026',
     categories: ['Data Engineering', 'Backend', 'Web'],
@@ -210,6 +220,11 @@ export const projects: Project[] = [
       'Implemented audit logging across 14 action types and AES-256-GCM field-level encryption for patient data across a 28+ table schema. Field-level decrypt only on read, no plaintext at rest. Repo private (case file available on request).',
     ],
     outcome: '28 tables encrypted in real time · 14 audit events · <120ms p95. Live pilot for full medical center',
+    metrics: [
+      { value: '28', label: 'tables encrypted' },
+      { value: '14', label: 'audit events' },
+      { value: '<120ms', label: 'p95 latency' },
+    ],
     stack: ['React', 'Node.js', 'Express.js', 'MySQL', 'Docker'],
     caseStudy: {
       context:
@@ -238,6 +253,9 @@ export const projects: Project[] = [
     status: 'In Progress',
     title: 'LayRate',
     subtitle: 'Offline Poultry Farm Egg-Production Monitoring (Capstone)',
+    summary: 'Offline-first egg-production monitoring for poultry farms, pairing Raspberry Pi sensors with forecasting on a Laravel/MySQL backend.',
+    tagline: 'Offline poultry monitoring links Pi and Arduino sensors to a Laravel backend and production forecasts.',
+    visual: { label: 'SENSOR PIPELINE', nodes: ['SENSORS', 'EDGE NODE', 'FORECAST'] },
     role: 'Full-stack Developer',
     year: '2026',
     categories: ['Data Engineering', 'Backend', 'IoT'],
@@ -248,6 +266,11 @@ export const projects: Project[] = [
       'Designed for offline poultry farms where internet connectivity is unreliable. Field-tested at 2 farms, 30-day uptime.',
     ],
     outcome: '92% forecast on 90-day backtest · <2s latency · offline-first, 30-day field uptime',
+    metrics: [
+      { value: '92%', label: 'forecast accuracy' },
+      { value: '<2s', label: 'sensor latency' },
+      { value: '30-day', label: 'field uptime' },
+    ],
     stack: ['Laravel', 'MySQL', 'Python', 'Raspberry Pi', 'Arduino', 'SARIMA', 'XGBoost'],
     caseStudy: {
       context:
@@ -278,6 +301,9 @@ export const projects: Project[] = [
     title: 'CHS SC–UIM: Unified Internal Mechanism',
     subtitle:
       'Committee-based document management and request tracking for the College of Health Sciences Student Council',
+    summary: 'Committee-scoped document management and request tracking for the College of Health Sciences Student Council.',
+    tagline: 'Committee-scoped documents and requests move through role-based access and multi-level approvals.',
+    visual: { label: 'APPROVAL FLOW', nodes: ['REQUEST', 'COMMITTEE', 'APPROVAL'] },
     role: 'Freelance Web Developer',
     year: '2026',
     categories: ['Backend', 'Web'],
@@ -292,6 +318,11 @@ export const projects: Project[] = [
       'Responsive workspace interface.',
     ],
     outcome: 'Role-based document management · multi-level approvals · guest request tracking',
+    metrics: [
+      { value: 'Role-based', label: 'document management' },
+      { value: 'multi-level', label: 'approvals' },
+      { value: 'guest request', label: 'tracking' },
+    ],
     stack: ['Laravel', 'PHP', 'MySQL', 'JavaScript'],
     caseStudy: {
       context:
@@ -321,6 +352,9 @@ export const projects: Project[] = [
     status: 'Shipped',
     title: 'Talent Scout AI',
     subtitle: 'AI-powered job-matching platform: Nasugbu pilot',
+    summary: 'AI job-matching platform for the Nasugbu market, matching 200+ profiles to roles through skill and preference analysis.',
+    tagline: 'Nasugbu job matching ranks candidate profiles by skills and preferences for local roles.',
+    visual: { label: 'MATCH PIPELINE', nodes: ['PROFILE', 'MATCH CORE', 'LOCAL ROLE'] },
     role: 'Full-stack Developer',
     year: '2025',
     categories: ['Backend', 'Web', 'AI'],
@@ -329,6 +363,11 @@ export const projects: Project[] = [
       'Matches candidates to positions using skill-based profiling and preference analysis. <300ms match, 60% faster time-to-match vs manual.',
     ],
     outcome: '60% faster time-to-match · 200+ profiles · <300ms match (pilot)',
+    metrics: [
+      { value: '60%', label: 'faster time-to-match' },
+      { value: '200+', label: 'profiles' },
+      { value: '<300ms', label: 'match (pilot)' },
+    ],
     stack: ['React', 'Node.js', 'MySQL', 'AI Integration'],
   },
   {
@@ -337,6 +376,9 @@ export const projects: Project[] = [
     status: 'Shipped',
     title: 'HairConnect',
     subtitle: 'AI Hairstyle Recommendation & Barber/Salon Rating',
+    summary: 'AI hairstyle recommendations paired with community ratings for 12 barbershops and salons across Nasugbu.',
+    tagline: 'AI hairstyle recommendations meet community ratings for 12 Nasugbu salons and barbershops.',
+    visual: { label: 'STYLE NETWORK', nodes: ['STYLE', 'COMMUNITY', 'SALON MAP'] },
     role: 'Full-stack Developer',
     year: '2025',
     categories: ['Backend', 'Web', 'AI'],
@@ -345,6 +387,11 @@ export const projects: Project[] = [
       '4.6★ avg across 180+ reviews, 200+ MAU. Recommendation <400ms.',
     ],
     outcome: '200+ MAU · 12 shops · 4.6★ (180+ reviews) · <400ms rec',
+    metrics: [
+      { value: '200+', label: 'MAU' },
+      { value: '12', label: 'shops' },
+      { value: '4.6★', label: 'reviews' },
+    ],
     stack: ['React', 'Node.js', 'MySQL', 'AI Integration'],
   },
   {
@@ -353,6 +400,9 @@ export const projects: Project[] = [
     status: 'Shipped',
     title: 'J&R Photography Studio',
     subtitle: 'Booking and scheduling system. Live client',
+    summary: 'Booking and scheduling platform for a live photography studio, with SMS confirmations and a self-serve client calendar.',
+    tagline: 'Studio bookings, SMS confirmations, and a self-serve calendar in one client-ready workflow.',
+    visual: { label: 'BOOKING FLOW', nodes: ['BOOKING', 'SMS ALERT', 'CALENDAR'] },
     role: 'Freelance Developer',
     year: '2025',
     categories: ['Backend', 'Web'],
@@ -361,6 +411,11 @@ export const projects: Project[] = [
       '50+ monthly appointments, 0 double-books in 6 months. Client self-manages calendar, no staff training needed.',
     ],
     outcome: '50+ appts/mo · 0 conflicts (6 mo) · SMS confirm, self-serve calendar',
+    metrics: [
+      { value: '50+', label: 'appts/mo' },
+      { value: '0', label: 'conflicts' },
+      { value: '6', label: 'mo (no conflicts)' },
+    ],
     stack: ['HTML', 'CSS', 'JavaScript', 'PHP', 'MySQL'],
   },
   {
@@ -369,6 +424,9 @@ export const projects: Project[] = [
     status: 'Shipped',
     title: 'Plant Selling & Management System',
     subtitle: 'Java desktop POS and inventory (1,200 SKUs)',
+    summary: 'Offline Java point-of-sale and inventory system for a plant business, tracking 1,200 SKUs and daily reconciliation.',
+    tagline: 'Offline Java POS connects plant sales, inventory, shipping, and daily stock reconciliation.',
+    visual: { label: 'INVENTORY FLOW', nodes: ['SALES', 'INVENTORY', 'RECONCILE'] },
     role: 'Freelance Developer',
     year: '2023',
     categories: ['Desktop'],
@@ -377,6 +435,11 @@ export const projects: Project[] = [
       'Cut daily reconciliation 3h→20min (89% faster), stock-take errors -70%.',
     ],
     outcome: '3h→20min/day (89%) · 1,200 SKUs · 70% fewer stock errors (offline POS)',
+    metrics: [
+      { value: '3h→20min', label: 'daily reconciliation' },
+      { value: '1,200', label: 'SKUs' },
+      { value: '70%', label: 'fewer stock errors' },
+    ],
     stack: ['Java (Swing)', 'MySQL'],
   },
   {
@@ -385,6 +448,9 @@ export const projects: Project[] = [
     status: 'Shipped',
     title: 'Library Management System',
     subtitle: 'Commissioned desktop application (C#). One of 3 systems delivered in 6 weeks.',
+    summary: 'Commissioned C# desktop system for library booking and management, built on a shared library with role-based auth and reporting.',
+    tagline: 'Commissioned C# library system with role-based booking, management, and Jasper-style reports.',
+    visual: { label: 'LIBRARY SYSTEM', nodes: ['BORROWER', 'CATALOG', 'REPORTS'] },
     role: 'Freelance Developer',
     year: '2025',
     categories: ['Desktop'],
@@ -393,6 +459,11 @@ export const projects: Project[] = [
       'Built on a shared C# library with role-based auth and Jasper-style reporting. The shared library cut total development time by about 40% across all three systems.',
     ],
     outcome: 'Role-based auth · Jasper-style reporting · one of 3 systems in 6 wks',
+    metrics: [
+      { value: 'Role-based', label: 'auth' },
+      { value: 'Jasper-style', label: 'reporting' },
+      { value: 'one of 3', label: 'systems in 6 wks' },
+    ],
     stack: ['C#', 'MySQL'],
   },
   {
@@ -401,6 +472,9 @@ export const projects: Project[] = [
     status: 'Shipped',
     title: 'Grading System',
     subtitle: 'Commissioned desktop application (C#). One of 3 systems delivered in 6 weeks.',
+    summary: 'Commissioned C# desktop grading system, sharing the same role-based auth and reporting library as the other two client systems.',
+    tagline: 'Commissioned C# grading workflow backed by a shared role-based auth and reporting library.',
+    visual: { label: 'GRADE FLOW', nodes: ['COURSE', 'GRADEBOOK', 'TRANSCRIPT'] },
     role: 'Freelance Developer',
     year: '2025',
     categories: ['Desktop'],
@@ -409,6 +483,11 @@ export const projects: Project[] = [
       'Built on a shared C# library with role-based auth and Jasper-style reporting. The shared library cut total development time by about 40% across all three systems.',
     ],
     outcome: 'Role-based auth · Jasper-style reporting · one of 3 systems in 6 wks',
+    metrics: [
+      { value: 'Role-based', label: 'auth' },
+      { value: 'Jasper-style', label: 'reporting' },
+      { value: 'one of 3', label: 'systems in 6 wks' },
+    ],
     stack: ['C#', 'MySQL'],
   },
   {
@@ -417,6 +496,9 @@ export const projects: Project[] = [
     status: 'Shipped',
     title: 'Gym Management System',
     subtitle: 'Commissioned desktop application (C#). One of 3 systems delivered in 6 weeks.',
+    summary: 'Commissioned C# desktop gym management system, built on the shared auth and reporting library delivered across three clients.',
+    tagline: 'Commissioned C# gym system for member records, role-based access, and client reporting.',
+    visual: { label: 'MEMBER SYSTEM', nodes: ['MEMBER', 'ACCESS', 'REPORTS'] },
     role: 'Freelance Developer',
     year: '2025',
     categories: ['Desktop'],
@@ -425,6 +507,11 @@ export const projects: Project[] = [
       'Built on a shared C# library with role-based auth and Jasper-style reporting. The shared library cut total development time by about 40% across all three systems.',
     ],
     outcome: 'Role-based auth · Jasper-style reporting · one of 3 systems in 6 wks',
+    metrics: [
+      { value: 'Role-based', label: 'auth' },
+      { value: 'Jasper-style', label: 'reporting' },
+      { value: 'one of 3', label: 'systems in 6 wks' },
+    ],
     stack: ['C#', 'MySQL'],
   },
   {
@@ -433,6 +520,9 @@ export const projects: Project[] = [
     status: 'Shipped',
     title: 'Student Portal',
     subtitle: 'Student portal system (500+ reports/semester)',
+    summary: 'Student portal for grade entry and academic reporting, generating registrar-validated PDFs through JasperReports.',
+    tagline: 'Student portal manages grades and produces registrar-validated academic PDFs.',
+    visual: { label: 'ACADEMIC RECORD', nodes: ['STUDENT', 'GRADE DATA', 'PDF REPORT'] },
     role: 'Freelance Developer',
     year: '2023',
     categories: ['Desktop', 'Data Engineering'],
@@ -441,6 +531,11 @@ export const projects: Project[] = [
       'Uses JasperReports to generate official academic reports and documents. 500+ PDFs/semester, validated against registrar format.',
     ],
     outcome: '500+ PDFs/semester · 1.2s/report · INC/fail tracking, registrar-validated',
+    metrics: [
+      { value: '500+', label: 'PDFs/semester' },
+      { value: '1.2s', label: 'report' },
+      { value: 'INC/fail', label: 'tracking' },
+    ],
     stack: ['Java (Swing)', 'MySQL', 'JasperReports'],
   },
 ];

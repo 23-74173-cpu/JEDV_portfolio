@@ -1,9 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from 'react';
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { ScrollToPlugin } from 'gsap/ScrollToPlugin';
+import { useNativeStrip } from './useNativeStrip';
 import {
   certificationCategoryOrder,
   certifications,
@@ -15,7 +15,6 @@ import {
   type CertificationCategory,
   type Project,
   type ProjectCaseStudy,
-  type ProjectCategory,
   type ProjectStatus,
   type SkillItem,
   type TimelineBadge,
@@ -59,7 +58,7 @@ import {
 } from 'react-icons/si';
 import { FaWindows, FaDatabase, FaDesktop, FaKey, FaShieldAlt, FaNetworkWired, FaProjectDiagram, FaChartLine, FaChartArea, FaChartBar, FaChartPie, FaBrain } from 'react-icons/fa';
 
-gsap.registerPlugin(ScrollTrigger, ScrollToPlugin);
+gsap.registerPlugin(ScrollTrigger);
 
 type Theme = 'dark' | 'light';
 type ThemeMode = 'system' | 'light' | 'dark';
@@ -67,7 +66,7 @@ type Toast = { id: number; message: string };
 type PaletteCommand = { id: string; label: string; group: string; hint?: string; action: () => void };
 
 const THEME_KEY = 'jedv-theme';
-const THEME_COLORS: Record<Theme, string> = { dark: '#0A0A0A', light: '#f7f6f2' };
+const THEME_COLORS: Record<Theme, string> = { dark: '#0A0A0A', light: '#f7f7f7' };
 
 // Single theme hook: mode is system/light/dark (default system), resolved
 // is the applied value. Only explicit light/dark persist; system removes
@@ -122,7 +121,7 @@ function useTheme() {
 // All scroll-tracked sections (nav highlights the nearest preceding nav item).
 const sectionOrder = ['hero', 'about', 'skills', 'github', 'projects', 'experience', 'certifications', 'contact'];
 const navSectionFor: Record<string, string> = {
-  hero: 'hero',
+  hero: 'about',
   about: 'about',
   skills: 'about',
   github: 'projects',
@@ -140,46 +139,26 @@ const navItems = [
   { id: 'contact', label: 'Contact' },
 ];
 
-// Rail tone: each tick takes the root theme (every band now follows the
-// color mode, so all ticks agree). Attribute writes only, no re-render.
-function updateRailTones() {
-  const ticks = document.querySelectorAll<HTMLElement>('.rail-tick');
-  if (!ticks.length) return;
-  const tone = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
-  ticks.forEach((tick) => {
-    if (tick.dataset.tone !== tone) tick.dataset.tone = tone;
-  });
-}
-
-// Single shared scroll-spy: the nav id whose section range contains a line
-// at ~35% viewport height. Short trailing sections can never pull their top
-// up to a header/top-center line (the page bottom clamps first), so when
-// scrolled within ~2px of the bottom the last section wins outright.
-function readActiveNav(): string {
+// Retain the current section within a 24px boundary band to avoid chatter.
+function readActiveNav(current: string): string {
   const vh = window.innerHeight;
   if (window.scrollY + vh >= document.documentElement.scrollHeight - 2) return 'contact';
   const line = vh * 0.35;
+  const ranges = new Map<string, { top: number; bottom: number }>();
+  let candidate = 'hero';
   for (const id of sectionOrder) {
     const section = document.getElementById(id);
     if (!section) continue;
     const rect = section.getBoundingClientRect();
-    if (rect.top <= line && rect.bottom >= line) return navSectionFor[id] ?? id;
+    const nav = id;
+    const previous = ranges.get(nav);
+    ranges.set(nav, { top: Math.min(previous?.top ?? rect.top, rect.top), bottom: Math.max(previous?.bottom ?? rect.bottom, rect.bottom) });
+    if (rect.top <= line) candidate = nav;
   }
-  return 'hero';
+  const previous = ranges.get(current);
+  if (candidate !== current && previous && previous.top - 24 <= line && previous.bottom + 24 >= line) return current;
+  return candidate;
 }
-
-// STEP 4: rail follows DOM order (skills sits between about and projects).
-// Active state reuses activeSection — no second source of truth.
-const railItems = [
-  { id: 'about', label: 'About' },
-  { id: 'skills', label: 'Skills' },
-  { id: 'projects', label: 'Projects' },
-  { id: 'experience', label: 'Experience' },
-  { id: 'certifications', label: 'Certifications' },
-  { id: 'contact', label: 'Contact' },
-];
-
-const filters: Array<'All' | ProjectCategory> = ['All', 'Backend', 'Web', 'Desktop'];
 
 const CERT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -192,20 +171,6 @@ function formatCertDate(date: string): string {
 function categorySlug(category: string): string {
   return category.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 }
-
-// The desktop-only project deck (pinned, stacked cards) exists solely under
-// this query. Every deck visual driver must check it so mobile — a static
-// vertical list with no trigger — never gets card visuals forced on it.
-const DESKTOP_DECK_QUERY = '(min-width: 701px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)';
-const isDesktopDeck = () => typeof window !== 'undefined' && window.matchMedia(DESKTOP_DECK_QUERY).matches;
-
-// Pin/start contract for the projects deck (single source of truth — the
-// filter reset below lands on the rebuilt trigger's start, which derives
-// from this): the frame parks flush with the viewport top, and the frame's
-// own 88px top padding keeps the heading clear of the sticky header. This
-// only holds because the desktop section padding-top is 0 both before the
-// pin starts and while pinned (media-driven, never state-driven).
-const PROJECTS_PIN_START = 'top top';
 
 function ArrowUpRight() {
   return <span aria-hidden="true" className="arrow-icon">↗</span>;
@@ -298,69 +263,37 @@ function ThemeGlyph({ kind }: { kind: ThemeMode }) {
   return <svg {...props}><rect x="2" y="3" width="20" height="13" /><path d="M8 21h8M12 17v4" /></svg>;
 }
 
-function ThemeControl({ mode, onSelect }: { mode: ThemeMode; onSelect: (mode: ThemeMode, el: HTMLElement | null) => void }) {
-  const options: Array<{ id: ThemeMode; label: string }> = [
-    { id: 'system', label: 'System theme' },
-    { id: 'light', label: 'Light theme' },
-    { id: 'dark', label: 'Dark theme' },
-  ];
-  return (
-    <div className="theme-control" role="group" aria-label="Theme">
-      {options.map((option) => (
-        <button
-          key={option.id}
-          type="button"
-          className={`theme-button${mode === option.id ? ' is-selected' : ''}`}
-          aria-label={option.label}
-          aria-pressed={mode === option.id}
-          onClick={(event) => onSelect(option.id, event.currentTarget)}
-        >
-          <ThemeGlyph kind={option.id} />
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function App({ initialPath }: { initialPath?: string } = {}) {
   const { mode: themeMode, select: selectThemeMode } = useTheme();
   const [activeSection, setActiveSection] = useState('hero');
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const activeSectionRef = useRef('hero');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
   const [selectedCommand, setSelectedCommand] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [filter, setFilter] = useState<'All' | ProjectCategory>('All');
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [inspectionProject, setInspectionProject] = useState<Project | null>(null);
   // STEP 1 (UI layer): static-host route. No router in this app — the path is
   // read once (SSR-safe) and re-read on popstate. Unknown paths → 404 screen.
   const [route, setRoute] = useState<RouteState>(() => parseRoute(initialPath));
   const paletteInputRef = useRef<HTMLInputElement>(null);
   const resumeDownloadRef = useRef<HTMLAnchorElement>(null);
-  const projectsFrameRef = useRef<HTMLDivElement>(null);
-  const projectsStageRef = useRef<HTMLDivElement>(null);
-  const projectListRef = useRef<HTMLDivElement>(null);
+  const homePositionRef = useRef<{ y: number; index?: number } | null>(null);
+  const pendingPositionRef = useRef<{ y: number; index?: number } | null>(null);
   const projectsTriggerRef = useRef<ScrollTrigger | null>(null);
-  const deckIndexRef = useRef(0);
-  const deckSettleRef = useRef<(() => void) | null>(null);
-  // Filter swap span: scroll + progress captured before setFilter, consumed
-  // by the restore effect after the deck rebuild. Freeze values restore the
-  // section min-height and body anchor the handler overrides.
-  const pendingFilterRestoreRef = useRef<{ y: number; progress: number; wasInside: boolean } | null>(null);
-  const filterFreezeRef = useRef<{ minHeight: string; anchor: string; behavior: string } | null>(null);
-  const projectsRefreshRaf = useRef(0);
-  const timelineSectionRef = useRef<HTMLElement>(null);  const timelineViewportRef = useRef<HTMLDivElement>(null);
-  const timelineTrackRef = useRef<HTMLDivElement>(null);
+  const projectDeckIndexRef = useRef(0);
+  const projectDeckSettleRef = useRef<(() => void) | null>(null);
+  const projectsFrameRef = useRef<HTMLDivElement>(null);
+  const projectListRef = useRef<HTMLDivElement>(null);
+  const [activeProject, setActiveProject] = useState(0);
   const toastId = useRef(0);
   // Active theme-switch view transition, if any. A new toggle skips it
   // first so rapid clicks never stack and the switching attribute below
   // cannot get stuck.
   const transitionRef = useRef<ViewTransition | null>(null);
-  const visibleProjects = projects.filter((project) => filter === 'All' || project.categories.includes(filter));
   const isHome = route.kind === 'home' || route.kind === 'section';
+  const projectStrip = useNativeStrip('.project-card', isHome);
   const caseStudyProject = route.kind === 'project'
-    ? projects.find((project): project is Project & { caseStudy: ProjectCaseStudy } => project.id === route.slug && Boolean(project.caseStudy)) ?? null
+    ? projects.find((project) => project.id === route.slug) ?? null
     : null;
   const missingPath = route.kind === 'missing'
     ? route.path
@@ -373,16 +306,13 @@ function App({ initialPath }: { initialPath?: string } = {}) {
   const nextCaseStudy = caseStudyProject
     ? caseStudyProjects[(caseStudyProjects.findIndex((project) => project.id === caseStudyProject.id) + 1) % caseStudyProjects.length]
     : null;
-  // Mirror for handlers that must see the current dialog project without
-  // re-subscribing (global Esc): plain ref read at call time, never stale.
-  const inspectionProjectRef = useRef<Project | null>(null);
-  inspectionProjectRef.current = inspectionProject;
   // Scroll-spy click lock: set on nav/rail/palette jumps, cleared on
   // scrollend or a timeout fallback, so the spy cannot override the click
   // while the smooth scroll is still traveling.
   const spyLockRef = useRef(false);
   const spyTimerRef = useRef(0);
   const lockSpy = (navId: string, duration = 800) => {
+    activeSectionRef.current = navId;
     setActiveSection(navId);
     spyLockRef.current = true;
     window.clearTimeout(spyTimerRef.current);
@@ -396,7 +326,7 @@ function App({ initialPath }: { initialPath?: string } = {}) {
     window.setTimeout(() => setToasts((current) => current.filter((toast) => toast.id !== id)), 3200);
   };
 
-  const scrollToSection = (id: string, _label: string) => {
+  const scrollToSection = (id: string, _label: string, projectIndex = 0) => {
     const el = document.getElementById(id);
     if (!el) {
       // From a case-study page the home sections are not mounted yet. Route
@@ -405,52 +335,30 @@ function App({ initialPath }: { initialPath?: string } = {}) {
       if (!document.getElementById('hero')) {
         window.history.pushState({}, '', '/');
         setRoute({ kind: 'home' });
-        setMobileNavOpen(false);
+
         setPaletteOpen(false);
         window.requestAnimationFrame(() => {
-          window.requestAnimationFrame(() => scrollToSection(id, _label));
+          window.requestAnimationFrame(() => scrollToSection(id, _label, projectIndex));
         });
       } else {
-        setMobileNavOpen(false);
+
         setPaletteOpen(false);
       }
       return;
     }
-    lockSpy(navSectionFor[id] ?? id, reducedMotion ? 800 : 1200);
-    // Single shared value: measured sticky header height (69px fallback).
-    const headerOffset = Math.ceil(document.querySelector('.site-header')?.getBoundingClientRect().height ?? 69);
-    const top = el.getBoundingClientRect().top + window.scrollY - headerOffset + 1;
-    // Keep pin geometry current before traveling. This is safe here because
-    // the target is measured from the live document offset, not from a
-    // previously cached pin start.
-    ScrollTrigger.refresh();
-    if (reducedMotion) {
-      window.scrollTo({ top, behavior: 'auto' });
-      ScrollTrigger.update();
-    } else {
-      // Animate the page scroll instead of snapping. Disable native smooth
-      // scrolling while GSAP owns the position; otherwise every programmatic
-      // write is smoothed again by the browser and the tween stalls.
-      gsap.killTweensOf(window);
-      const html = document.documentElement;
-      const previousScrollBehavior = html.style.scrollBehavior;
-      html.style.scrollBehavior = 'auto';
-      const restoreScrollBehavior = () => {
-        html.style.scrollBehavior = previousScrollBehavior;
-      };
-      gsap.to(window, {
-        duration: 0.9,
-        ease: 'power3.inOut',
-        scrollTo: { y: top, autoKill: false },
-        overwrite: true,
-        onComplete: () => {
-          restoreScrollBehavior();
-          ScrollTrigger.update();
-        },
-        onInterrupt: restoreScrollBehavior,
-      });
+    let scrollTarget: number | null = null;
+    if (id === 'projects') {
+      const trigger = projectsTriggerRef.current;
+      if (trigger && projects.length > 1) {
+        const progress = projectIndex / (projects.length - 1);
+        scrollTarget = trigger.start + progress * (trigger.end - trigger.start);
+      } else projectStrip.goTo(projectIndex, 'instant');
     }
-    setMobileNavOpen(false);
+    lockSpy(id, 650);
+    el.setAttribute('tabindex', '-1');
+    el.focus({ preventScroll: true });
+    const header = document.querySelector('.site-header')?.getBoundingClientRect().height ?? 69;
+    window.scrollTo({ top: scrollTarget ?? el.getBoundingClientRect().top + window.scrollY - header - 16, behavior: reducedMotion ? 'instant' : 'smooth' });
     setPaletteOpen(false);
   };
 
@@ -530,13 +438,17 @@ function App({ initialPath }: { initialPath?: string } = {}) {
   };
 
   const openCaseStudy = (project: Project) => {
+    // Cancel any native navigation still in flight before replacing its DOM.
+    window.scrollTo({ top: window.scrollY, behavior: 'instant' });
+    if (isHome) {
+      homePositionRef.current = { y: window.scrollY, index: projectStrip.active };
+      window.history.replaceState({ ...window.history.state, portfolioPosition: homePositionRef.current }, '', window.location.href);
+    }
+    pendingPositionRef.current = { y: 0 };
     window.history.pushState({}, '', `/projects/${project.id}`);
     setRoute({ kind: 'project', slug: project.id });
-    setInspectionProject(null);
-    setMobileNavOpen(false);
+
     setPaletteOpen(false);
-    window.scrollTo({ top: 0, behavior: 'auto' });
-    ScrollTrigger.refresh();
   };
 
   // The visible résumé controls are real anchors. This helper only lets the
@@ -552,94 +464,110 @@ function App({ initialPath }: { initialPath?: string } = {}) {
     notify('Opening résumé preview');
   };
 
-  // Filter change never moves the page. There is no scroll to the section
-  // top and no scroll to the rebuilt trigger start: the handler only
-  // captures scrollY + deck progress, freezes the section height so the
-  // pin-spacer teardown cannot collapse the document, swaps the list, and
-  // lets the [filter] layout effect below revert/rebuild the pin. The
-  // restore effect after it re-seats scroll (progress-mapped inside the
-  // pin, same scrollY outside it) with instant jumps only.
-  // Re-entry is safe and needs no suppression flag: a repeated call for
-  // the selected option returns right after focus. A flag would stick: this
-  // handler commits synchronously during pointerdown, the pin teardown moves
-  // layout under the cursor, mouseup can land off the button so no click
-  // ever arrives to consume the flag, and the stale flag would then swallow
-  // the next keyboard or assistive click.
-  const handleFilterChange = (option: 'All' | ProjectCategory, el?: HTMLElement | null) => {
-    if (el) el.focus({ preventScroll: true });
-    if (option === filter) return;
-    const section = document.getElementById('projects');
-    if (!section) {
-      setFilter(option);
+  const openProject = (project: Project) => {
+    scrollToSection('projects', 'Projects', projects.indexOf(project));
+  };
+
+  const goToProject = (index: number) => {
+    const trigger = projectsTriggerRef.current;
+    if (trigger && projects.length > 1) {
+      const progress = Math.max(0, Math.min(projects.length - 1, index)) / (projects.length - 1);
+      window.scrollTo({ top: trigger.start + progress * (trigger.end - trigger.start), behavior: reducedMotion ? 'instant' : 'smooth' });
       return;
     }
-    const st = projectsTriggerRef.current;
-    const savedY = window.scrollY;
-    const progress = Math.min(1, Math.max(0, st ? st.progress : 0));
-    const wasInside = !!st && isDesktopDeck() && savedY >= st.start - 2 && savedY <= st.end + 2;
-    pendingFilterRestoreRef.current = { y: savedY, progress, wasInside };
-    filterFreezeRef.current = {
-      minHeight: section.style.minHeight,
-      anchor: document.body.style.overflowAnchor,
-      behavior: document.documentElement.style.scrollBehavior,
-    };
-    // border-box is global, so minHeight matches the rendered height exactly.
-    section.style.minHeight = `${section.offsetHeight}px`;
-    // Page-wide anchor kill for the swap window (the projects-section rule
-    // alone cannot suppress anchors living in later sections).
-    document.body.style.overflowAnchor = 'none';
-    // scrollTo with behavior auto would follow the CSS smooth rule, and so
-    // would ScrollTrigger.refresh internal restores: force instant for the
-    // swap window so every jump below stays a single step.
-    document.documentElement.style.scrollBehavior = 'auto';
-    deckIndexRef.current = 0;
-    closeInspectionRef.current(false);
-    setFilter(option);
+    projectStrip.goTo(index);
   };
 
-  const openProject = (project: Project) => {
-    const scrollToCard = () => {
-      const el = document.getElementById(project.id);
-      if (el) el.scrollIntoView({ behavior: 'auto', block: 'center' });
-    };
-    if (!document.getElementById(project.id)) {
-      window.history.pushState({}, '', '/');
-      setRoute({ kind: 'home' });
-      setMobileNavOpen(false);
-      setPaletteOpen(false);
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          scrollToSection('projects', 'Projects');
-          window.requestAnimationFrame(scrollToCard);
+  // Pin and stack the project cards for pointer driven desktop layouts. Touch
+  // devices keep native horizontal scrolling, including unfolded foldables.
+  useLayoutEffect(() => {
+    if (!isHome) return undefined;
+    const frame = projectsFrameRef.current;
+    const list = projectListRef.current;
+    if (!frame || !list) return undefined;
+    const cards = Array.from(list.querySelectorAll<HTMLElement>('.project-card'));
+    const media = gsap.matchMedia();
+    media.add('(min-width: 701px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)', () => {
+      const contents = cards.map((card) => card.querySelector<HTMLElement>('.project-card-content')).filter((item): item is HTMLElement => Boolean(item));
+      if (cards.length < 2) {
+        gsap.set(cards, { clearProps: 'all' });
+        gsap.set(contents, { clearProps: 'all' });
+        return undefined;
+      }
+      const getProjectDistance = () => (cards.length - 1) * Math.max(list.clientHeight * 1.15, 500);
+      const canonicalCardState = (cardIndex: number, activeIndex: number) => {
+        if (cardIndex === activeIndex) return { autoAlpha: 1, x: 0, y: 0, scale: 1, rotation: 0, zIndex: 30 };
+        if (cardIndex < activeIndex) return { autoAlpha: 1, x: -34, y: -16, scale: 0.93, rotation: -2.5, zIndex: 0 };
+        const depth = cardIndex - activeIndex;
+        return { autoAlpha: 1, x: 0, y: depth === 1 ? 12 : 24, scale: depth === 1 ? 0.965 : depth === 2 ? 0.935 : 0.94, rotation: 0, zIndex: depth === 1 ? 20 : depth === 2 ? 10 : 0 };
+      };
+      const setActiveCard = (activeIndex: number, duration: number) => {
+        projectDeckIndexRef.current = activeIndex;
+        setActiveProject(activeIndex);
+        cards.forEach((card, cardIndex) => {
+          gsap.to(card, { ...canonicalCardState(cardIndex, activeIndex), duration, ease: 'power2.out', overwrite: true });
+          const content = contents[cardIndex];
+          if (content) gsap.to(content, { autoAlpha: cardIndex === activeIndex ? 1 : 0, duration, ease: 'power2.out', overwrite: true });
         });
+      };
+      const indexFromProgress = (progress: number) => Math.max(0, Math.min(cards.length - 1, Math.round(progress * (cards.length - 1))));
+      gsap.set(cards, { autoAlpha: 1, x: 0, y: 0, scale: 0.94, rotation: 0, zIndex: 0 });
+      gsap.set(contents, { autoAlpha: 0 });
+      setActiveCard(0, 0);
+      projectDeckSettleRef.current = () => setActiveCard(indexFromProgress(projectsTriggerRef.current?.progress ?? 0), 0);
+      const projectTimeline = gsap.timeline({
+        scrollTrigger: {
+          trigger: frame,
+          start: 'top top',
+          end: () => `+=${getProjectDistance()}`,
+          pin: true,
+          pinSpacing: true,
+          scrub: 0.35,
+          snap: { snapTo: 1 / Math.max(cards.length - 1, 1), duration: { min: 0.12, max: 0.2 }, delay: 0.08, ease: 'power2.out', directional: false, onComplete: () => projectDeckSettleRef.current?.() },
+          onUpdate: (self) => {
+            const next = indexFromProgress(self.progress);
+            if (next !== projectDeckIndexRef.current) setActiveCard(next, 0.35);
+          },
+          onScrubComplete: () => projectDeckSettleRef.current?.(),
+          onRefresh: () => projectDeckSettleRef.current?.(),
+          invalidateOnRefresh: true,
+          anticipatePin: 1,
+          refreshPriority: 2,
+          id: 'projects-reveal',
+        },
       });
-    } else {
-      scrollToSection('projects', 'Projects');
-      window.setTimeout(scrollToCard, 20);
-    }
-    notify(`Opening ${project.title}`);
-  };
+      projectsTriggerRef.current = projectTimeline.scrollTrigger ?? null;
+      ScrollTrigger.refresh();
+      return () => {
+        if (projectsTriggerRef.current?.vars.id === 'projects-reveal') projectsTriggerRef.current = null;
+        projectDeckSettleRef.current = null;
+        projectDeckIndexRef.current = 0;
+        gsap.set(cards, { clearProps: 'all' });
+        gsap.set(contents, { clearProps: 'all' });
+      };
+    });
+    return () => media.revert();
+  }, [isHome, projects.length]);
 
-  const openInspection = (project: Project) => {
-    setInspectionProject(project);
-    setPaletteOpen(false);
-  };
-
-  // Single funnel for every case-file dialog close: chrome button, backdrop
-  // click, Esc, filter change, unmount (the body lock restore lives in the
-  // modal's own effect cleanup, so it runs on every path including unmount).
-  // Restores focus to the originating card without scrolling the page.
-  const closeInspection = (restoreFocus = true) => {
-    const id = inspectionProjectRef.current?.id;
-    setInspectionProject(null);
-    if (restoreFocus && id) {
-      window.requestAnimationFrame(() => {
-        document.getElementById(id)?.querySelector<HTMLButtonElement>('.project-jump')?.focus({ preventScroll: true });
-      });
-    }
-  };
-  const closeInspectionRef = useRef(closeInspection);
-  closeInspectionRef.current = closeInspection;
+  useEffect(() => {
+    const onDeckKeys = (event: KeyboardEvent) => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      const target = event.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (target?.isContentEditable || document.querySelector('.command-palette, .inspection-dialog')) return;
+      const trigger = projectsTriggerRef.current;
+      if (!trigger || window.scrollY < trigger.start - 2 || window.scrollY > trigger.end + 2) return;
+      const count = projectListRef.current?.querySelectorAll('.project-card').length ?? 0;
+      if (count < 2) return;
+      const current = Math.round(trigger.progress * (count - 1));
+      const next = Math.max(0, Math.min(count - 1, current + (event.key === 'ArrowDown' ? 1 : -1)));
+      if (next === current) return;
+      event.preventDefault();
+      window.scrollTo({ top: trigger.start + (next / (count - 1)) * (trigger.end - trigger.start), behavior: 'auto' });
+    };
+    window.addEventListener('keydown', onDeckKeys);
+    return () => window.removeEventListener('keydown', onDeckKeys);
+  }, []);
 
   // STEP 2: keep --header-h in sync with the real sticky header height.
   // 69px CSS fallback covers pre-JS / no-header cases. Refresh pins once
@@ -655,7 +583,6 @@ function App({ initialPath }: { initialPath?: string } = {}) {
     document.fonts?.ready.then(() => {
       if (!cancelled) {
         syncHeaderHeight();
-        ScrollTrigger.refresh();
       }
     }).catch(() => undefined);
     return () => {
@@ -698,22 +625,23 @@ function App({ initialPath }: { initialPath?: string } = {}) {
 
   useEffect(() => {
     if (!isHome) return undefined;
-    let ticking = false;
+    let raf = 0;
     const updateActiveSection = () => {
-      ticking = false;
+      raf = 0;
       if (spyLockRef.current) return;
-      setActiveSection(readActiveNav());
-      updateRailTones();
+      const next = readActiveNav(activeSectionRef.current);
+      if (next !== activeSectionRef.current) {
+        activeSectionRef.current = next;
+        setActiveSection(next);
+      }
     };
     const onScroll = () => {
-      if (!ticking) {
-        ticking = true;
-        window.requestAnimationFrame(updateActiveSection);
-      }
+      if (!raf) raf = window.requestAnimationFrame(updateActiveSection);
     };
     const onScrollEnd = () => {
       spyLockRef.current = false;
       window.clearTimeout(spyTimerRef.current);
+      updateActiveSection();
     };
     updateActiveSection();
     window.addEventListener('scroll', onScroll, { passive: true });
@@ -721,23 +649,10 @@ function App({ initialPath }: { initialPath?: string } = {}) {
     return () => {
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('scrollend', onScrollEnd);
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(spyTimerRef.current);
     };
   }, [isHome]);
-
-  // Re-measure pins after viewport changes settle (fonts already refresh
-  // via the header-sync effect).
-  useEffect(() => {
-    let timer = 0;
-    const onResize = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => ScrollTrigger.refresh(), 150);
-    };
-    window.addEventListener('resize', onResize);
-    return () => {
-      window.removeEventListener('resize', onResize);
-      window.clearTimeout(timer);
-    };
-  }, []);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -747,8 +662,6 @@ function App({ initialPath }: { initialPath?: string } = {}) {
       }
       if (event.key === 'Escape') {
         setPaletteOpen(false);
-        setMobileNavOpen(false);
-        closeInspectionRef.current();
       }
     };
     window.addEventListener('keydown', handleShortcut);
@@ -757,13 +670,34 @@ function App({ initialPath }: { initialPath?: string } = {}) {
 
   useEffect(() => {
     if (paletteOpen) {
+      const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setPaletteQuery('');
       setSelectedCommand(0);
-      window.setTimeout(() => paletteInputRef.current?.focus(), 40);
+      const focusTimer = window.setTimeout(() => paletteInputRef.current?.focus(), 40);
+      const trapFocus = (event: KeyboardEvent) => {
+        if (event.key !== 'Tab') return;
+        const controls = Array.from(document.querySelectorAll<HTMLElement>('.command-palette button, .command-palette input'));
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+      };
+      window.addEventListener('keydown', trapFocus);
       // STEP 2: lock body scroll while the palette is open (restored on close).
       const prevOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
-      return () => { document.body.style.overflow = prevOverflow; };
+      return () => {
+        document.body.style.overflow = prevOverflow;
+        window.clearTimeout(focusTimer);
+        window.removeEventListener('keydown', trapFocus);
+        if (previousFocus?.isConnected && !previousFocus.closest('[inert]')) previousFocus.focus({ preventScroll: true });
+        else document.querySelector<HTMLElement>('.command-trigger')?.focus({ preventScroll: true });
+      };
     }
     return undefined;
   }, [paletteOpen]);
@@ -773,17 +707,17 @@ function App({ initialPath }: { initialPath?: string } = {}) {
   const goHome = () => {
     window.history.pushState({}, '', '/');
     setRoute({ kind: 'home' });
+    activeSectionRef.current = 'hero';
     setActiveSection('hero');
-    setMobileNavOpen(false);
+
     setPaletteOpen(false);
     window.scrollTo({ top: 0, behavior: 'auto' });
-    ScrollTrigger.refresh();
   };
 
   const goToSlug = (slug: string, label: string) => {
     window.history.pushState({}, '', `/${slug}`);
     setRoute({ kind: 'section', id: slug, label });
-    setMobileNavOpen(false);
+
     setPaletteOpen(false);
   };
 
@@ -795,7 +729,11 @@ function App({ initialPath }: { initialPath?: string } = {}) {
   };
 
   useEffect(() => {
-    const onPopState = () => setRoute(parseRoute());
+    const onPopState = (event: PopStateEvent) => {
+      window.scrollTo({ top: window.scrollY, behavior: 'instant' });
+      pendingPositionRef.current = event.state?.portfolioPosition ?? { y: 0 };
+      setRoute(parseRoute());
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
@@ -808,7 +746,10 @@ function App({ initialPath }: { initialPath?: string } = {}) {
   }, [route]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (route.kind === 'project') setActiveSection('projects');
+    if (route.kind === 'project') {
+      activeSectionRef.current = 'projects';
+      setActiveSection('projects');
+    }
   }, [route]);
 
   // Keep the document head in sync on client-side navigation. The build
@@ -869,641 +810,38 @@ function App({ initialPath }: { initialPath?: string } = {}) {
     };
   }, []);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
+    const previous = window.history.scrollRestoration;
     window.history.scrollRestoration = 'manual';
-    const resetPage = () => {
-      const html = document.documentElement;
-      const previousScrollBehavior = html.style.scrollBehavior;
-      html.style.scrollBehavior = 'auto';
-      window.scrollTo(0, 0);
-      html.style.scrollBehavior = previousScrollBehavior;
-      ScrollTrigger.refresh();
-    };
-    resetPage();
-    const resetFrame = window.requestAnimationFrame(resetPage);
-    // The browser restores scroll around/after load — after the resets above.
-    // Re-assert top once loading settles (home route only; deep links scroll
-    // to their section after boot instead).
-    const onLoad = () => {
-      if (parseRoute().kind === 'home') resetPage();
-    };
-    window.addEventListener('load', onLoad);
-    return () => {
-      window.cancelAnimationFrame(resetFrame);
-      window.removeEventListener('load', onLoad);
-    };
+    return () => { window.history.scrollRestoration = previous; };
   }, []);
 
-  const scheduleProjectsRefresh = () => {
-    window.cancelAnimationFrame(projectsRefreshRaf.current);
-    projectsRefreshRaf.current = window.requestAnimationFrame(() => {
-      ScrollTrigger.refresh();
-    });
-  };
-
-  // Keep pin geometry in sync after filter swaps (DOM size changed).
-  useEffect(() => {
-    scheduleProjectsRefresh();
-    // Re-sync to the current card immediately; pin geometry refresh follows
-    // on the next frame. Desktop-only: on mobile the cards are a static
-    // list with no trigger to sync to.
-    if (isDesktopDeck()) deckSettleRef.current?.();
-    return () => window.cancelAnimationFrame(projectsRefreshRaf.current);
-  }, [filter]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // STEP 2: container resizes (stage/list, incl. case-file expand) refresh pins.
-  useEffect(() => {
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const stageEl = projectsStageRef.current;
-    const listEl = projectListRef.current;
-    if (!stageEl && !listEl) return undefined;
-    let raf = 0;
-    const observer = new ResizeObserver(() => {
-      window.cancelAnimationFrame(raf);
-      raf = window.requestAnimationFrame(() => ScrollTrigger.refresh());
-    });
-    if (stageEl) observer.observe(stageEl);
-    if (listEl) observer.observe(listEl);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      observer.disconnect();
-    };
-  }, [filter]);
-
-  // STEP 4: scroll-end fallback — if any trigger callback is skipped during
-  // a fast fling, re-derive the active card from real progress (~150 ms
-  // after scrolling stops) and force its exact final state.
-  useEffect(() => {
-    let timer = 0;
-    const onScrollEnd = () => {
-      window.clearTimeout(timer);
-      // Deck-only fallback: without the desktop pin there is no active card
-      // to settle, and calling the stale closure would re-hide contents.
-      if (!isDesktopDeck()) return;
-      timer = window.setTimeout(() => deckSettleRef.current?.(), 150);
-    };
-    window.addEventListener('scroll', onScrollEnd, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', onScrollEnd);
-      window.clearTimeout(timer);
-    };
-  }, []);
-
-  // Safety net for desktop -> mobile switches: if any GSAP inline styles
-  // survive context teardown (missed cleanup, killed tween), strip them
-  // while the desktop deck is inactive so cards can never strand invisible
-  // or offset. Desktop is untouched — this early-returns while the pin owns
-  // the deck.
-  useEffect(() => {
-    const query = window.matchMedia(DESKTOP_DECK_QUERY);
-    const resetDeckInlineStyles = () => {
-      if (query.matches) return;
-      document.querySelectorAll<HTMLElement>('.project-card').forEach((card) => {
-        card.style.transform = '';
-        card.style.opacity = '';
-        card.style.visibility = '';
-        card.style.zIndex = '';
-      });
-      document.querySelectorAll<HTMLElement>('.project-card-content').forEach((content) => {
-        content.style.opacity = '';
-        content.style.visibility = '';
-      });
-    };
-    resetDeckInlineStyles();
-    window.addEventListener('resize', resetDeckInlineStyles);
-    if (typeof query.addEventListener === 'function') query.addEventListener('change', resetDeckInlineStyles);
-    return () => {
-      window.removeEventListener('resize', resetDeckInlineStyles);
-      if (typeof query.removeEventListener === 'function') query.removeEventListener('change', resetDeckInlineStyles);
-    };
-  }, []);
-
-  // Card-step keyboard nav: one ArrowDown/ArrowUp = one card while the
-  // projects pin is engaged. Native arrow steps (~50px) can never cross a
-  // ~600px card slot, so without this snap pulls every tap back to net zero
-  // and the deck feels stuck. Wheel/touch behavior is untouched.
-  useEffect(() => {
-    const onDeckKeys = (event: KeyboardEvent) => {
-      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-      const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
-      if (document.querySelector('.command-palette') || document.querySelector('.inspection-dialog')) return;
-      const trigger = projectsTriggerRef.current;
-      if (!trigger) return;
-      // Engage anywhere inside the pin span (inclusive). isActive alone
-      // misses the exact start/end boundary, which strands the first tap.
-      const yNow = window.scrollY;
-      if (yNow < trigger.start - 2 || yNow > trigger.end + 2) return;
-      const count = projectListRef.current?.querySelectorAll('.project-card').length ?? 0;
-      if (count < 2) return;
-      const dir = event.key === 'ArrowDown' ? 1 : -1;
-      const current = Math.round(trigger.progress * (count - 1));
-      const next = Math.max(0, Math.min(count - 1, current + dir));
-      // At the edge in the pressed direction, don't intercept: let the key
-      // perform its native action so keyboard users can leave the pin.
-      if (next === current) return;
-      event.preventDefault();
-      const y = trigger.start + (next / (count - 1)) * (trigger.end - trigger.start);
-      window.scrollTo({ top: y, behavior: 'auto' });
-    };
-    window.addEventListener('keydown', onDeckKeys);
-    return () => window.removeEventListener('keydown', onDeckKeys);
-  }, []);
-
+  // Restore page and local strip positions independently after route changes.
   useLayoutEffect(() => {
-    const timelineViewport = timelineViewportRef.current;
-    const timelineTrack = timelineTrackRef.current;
-    if (!timelineViewport || !timelineTrack) return undefined;
-
-    timelineViewport.scrollLeft = 0;
-    gsap.set(timelineTrack, { x: 0 });
-
-    const matchMedia = gsap.matchMedia();
-    const context = gsap.context(() => {
-        matchMedia.add('(min-width: 701px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)', () => {
-        const projectsFrame = projectsFrameRef.current;
-        const projectStage = projectsStageRef.current;
-        const projectList = projectListRef.current;
-        const timelineSection = timelineSectionRef.current;
-        if (!projectsFrame || !projectStage || !projectList || !timelineSection) return undefined;
-
-          const projectCards = gsap.utils.toArray<HTMLElement>('.project-card', projectList);
-          const projectCardContents = projectCards.map((card) => card.querySelector<HTMLElement>('.project-card-content')).filter((content): content is HTMLElement => Boolean(content));
-          if (projectCards.length > 1) {
-            const getProjectDistance = () => (projectCards.length - 1) * Math.max(projectStage.clientHeight * 1.15, 500);
-
-            // STEP 3: canonical states — fully defined per card relative to
-            // the active index. Active: autoAlpha 1 / scale 1 / zIndex 30.
-            // Passed cards rest offset-left; upcoming cards rest stacked.
-            const canonicalCardState = (cardIndex: number, activeIndex: number) => {
-              if (cardIndex === activeIndex) {
-                return { autoAlpha: 1, x: 0, y: 0, scale: 1, rotation: 0, zIndex: 30 };
-              }
-              if (cardIndex < activeIndex) {
-                return { autoAlpha: 1, x: -34, y: -16, scale: 0.93, rotation: -2.5, zIndex: 0 };
-              }
-              const depth = cardIndex - activeIndex;
-              return {
-                autoAlpha: 1,
-                x: 0,
-                y: depth === 1 ? 12 : 24,
-                scale: depth === 1 ? 0.965 : depth === 2 ? 0.935 : 0.94,
-                rotation: 0,
-                zIndex: depth === 1 ? 20 : depth === 2 ? 10 : 0,
-              };
-            };
-
-            // Idempotent: every card always ends in its canonical state.
-            // overwrite:true kills in-flight tweens, so fast flings and
-            // reverse scrolls can't strand autoAlpha at 0.2-0.8.
-            const setActiveCard = (activeIndex: number, duration: number) => {
-              deckIndexRef.current = activeIndex;
-              projectCards.forEach((card, cardIndex) => {
-                const content = projectCardContents[cardIndex];
-                gsap.to(card, { ...canonicalCardState(cardIndex, activeIndex), duration, ease: 'power2.out', overwrite: true });
-                if (content) gsap.to(content, { autoAlpha: cardIndex === activeIndex ? 1 : 0, duration, ease: 'power2.out', overwrite: true });
-              });
-            };
-
-            // Target is always derived from current progress (position),
-            // never from tween progress.
-            const indexFromProgress = (progress: number) => {
-              const count = projectCards.length;
-              const raw = Math.round(progress * (count - 1));
-              return Math.max(0, Math.min(count - 1, raw));
-            };
-
-          gsap.set(projectCards, { autoAlpha: 1, x: 0, y: 0, scale: 0.94, rotation: 0, zIndex: 0 });
-          gsap.set(projectCardContents, { autoAlpha: 0 });
-          setActiveCard(0, 0);
-          deckSettleRef.current = () => setActiveCard(indexFromProgress(projectsTriggerRef.current?.progress ?? 0), 0);
-          // Scrub now drives ONLY pin/progress. Card visuals are set by
-          // setActiveCard from onUpdate (position-derived), not by timeline
-          // interpolation — the old .to()/.set() staging is gone.
-          const projectTimeline = gsap.timeline({
-            scrollTrigger: {
-              trigger: projectsFrame,
-              start: PROJECTS_PIN_START,
-              end: () => `+=${getProjectDistance()}`,
-              pin: true,
-              pinSpacing: true,
-              scrub: 0.35,
-              snap: {
-                snapTo: 1 / Math.max(projectCards.length - 1, 1),
-                duration: { min: 0.12, max: 0.2 },
-                delay: 0.08,
-                ease: 'power2.out',
-                directional: false,
-                onComplete: () => deckSettleRef.current?.(),
-              },
-              onUpdate: (self) => {
-                const next = indexFromProgress(self.progress);
-                if (next !== deckIndexRef.current) setActiveCard(next, 0.35);
-              },
-              // STEP 4: settle safety net — force the exact canonical state
-              // once scrub catches up and whenever geometry is recomputed.
-              onScrubComplete: () => deckSettleRef.current?.(),
-              onRefresh: () => deckSettleRef.current?.(),
-              invalidateOnRefresh: true,
-              anticipatePin: 1,
-              refreshPriority: 2,
-              id: 'projects-reveal',
-            },
-          });
-          projectsTriggerRef.current = projectTimeline.scrollTrigger ?? null;
-          ScrollTrigger.refresh();
-        } else {
-          // 0 or 1 card: no pin, no snap. Strip any inline visuals the
-          // previous deck wrote (React reuses DOM nodes across filters, so
-          // a kept card could otherwise stay at autoAlpha 0 or an old
-          // transform) and park the active index at the start.
-          projectsTriggerRef.current = null;
-          deckSettleRef.current = null;
-          deckIndexRef.current = 0;
-          gsap.set(projectCards, { clearProps: 'all' });
-          gsap.set(projectCardContents, { clearProps: 'all' });
-        }
-
-        timelineViewport.scrollLeft = 0;
-        gsap.set(timelineTrack, { x: 0 });
-        // Travel so the LAST entry's center lands on the viewport center at
-        // progress 1. Measured from the last card's true center (offsetLeft +
-        // half width), not from scrollWidth: the track translates past its
-        // own right edge and the trailing paper gap reads as end padding.
-        // Function-based x + end with invalidateOnRefresh (below) recompute
-        // exact centers on resize, fonts, and late images.
-        const getLastEntryCenter = () => {
-          const entries = timelineTrack.querySelectorAll<HTMLElement>('.timeline-entry');
-          const last = entries[entries.length - 1];
-          if (!last) return 0;
-          return last.offsetLeft + last.offsetWidth / 2;
-        };
-        const getTimelineDistance = () => Math.max(getLastEntryCenter() - timelineViewport.clientWidth / 2, 0);
-        // Marker-anchored progress fill driven by the existing horizontal
-        // ScrollTrigger — no second trigger. Geometry note: a literal
-        // `fill = readingLine - trackX` head cannot satisfy both end stops
-        // (at progress 1 it would fall ~a viewport short of the end cap, and
-        // a 35%-placed line contradicts starting exactly on the first dot),
-        // so the head interpolates through the MEASURED marker centers
-        // instead: exact on every dot, on the first dot at progress 0, on the
-        // end cap at progress 1. The reading-line origin is the first
-        // marker's rest position — the fill grows from there as the track
-        // moves left underneath it. Active state derives from fill coverage
-        // (a marker turns current the moment the fill covers its center), so
-        // head and state can never decouple the way time-segment math did.
-        // Transform-only per frame; every layout read lives in measure
-        // (refresh / resize / fonts), never in onUpdate.
-        let timelineAnchors: number[] = [];
-        let timelineBarWidth = 0;
-        const measureTimelineAnchors = () => {
-          const entries = timelineTrack.querySelectorAll<HTMLElement>('.timeline-entry');
-          const end = timelineTrack.querySelector<HTMLElement>('.timeline-end');
-          const bar = timelineTrack.querySelector<HTMLElement>('.timeline-progress');
-          const width = timelineTrack.scrollWidth;
-          if (!entries.length || width <= 0 || !bar) {
-            timelineAnchors = [];
-            timelineBarWidth = 0;
-            return;
-          }
-          const markers = Array.from(entries, (entry) => entry.offsetLeft);
-          markers.push(end ? end.offsetLeft : width);
-          timelineAnchors = markers;
-          timelineBarWidth = bar.clientWidth || width;
-        };
-        // Track-coordinate x of the fill head for a ScrollTrigger progress.
-        // Piecewise-linear through the measured anchors: exact on dots/caps.
-        const fillXForProgress = (progress: number) => {
-          const p = Math.min(1, Math.max(0, progress));
-          const points = timelineAnchors;
-          const segments = points.length - 1; // markers + END cap
-          const t = Math.min(segments, Math.max(0, p * segments));
-          const k = Math.min(segments - 1, Math.floor(t));
-          const frac = t - k;
-          return points[k] + (points[k + 1] - points[k]) * frac;
-        };
-        const paintTimelineProgress = (progress: number) => {
-          const bar = timelineTrack.querySelector<HTMLElement>('.timeline-progress');
-          if (!bar) return;
-          const p = Math.min(1, Math.max(0, progress));
-          if (!timelineAnchors.length || timelineBarWidth <= 0) {
-            bar.style.transform = `scaleX(${p})`;
-            return;
-          }
-          const first = timelineAnchors[0];
-          const last = timelineAnchors[timelineAnchors.length - 1];
-          const fillX = Math.min(last, Math.max(first, fillXForProgress(p)));
-          bar.style.transform = `scaleX(${Math.min(1, Math.max(0, fillX / timelineBarWidth))})`;
-        };
-        // Marker states from fill coverage: covered markers are reached, the
-        // last covered one is current. Scrolling back retracts the line in
-        // reverse for free. Attributes toggle only when the index changes.
-        let lastTimelineIndex = -1;
-        const syncTimelineStates = (progress: number) => {
-          const entries = timelineTrack.querySelectorAll<HTMLElement>('.timeline-entry');
-          if (!entries.length) return;
-          let active: number;
-          if (!timelineAnchors.length) {
-            const p = Math.min(1, Math.max(0, progress));
-            active = Math.max(0, Math.min(entries.length - 1, Math.floor(p * entries.length)));
-          } else {
-            const fillX = fillXForProgress(progress);
-            active = 0;
-            for (let i = 0; i < entries.length; i += 1) {
-              if (timelineAnchors[i] <= fillX + 0.5) active = i;
-              else break;
-            }
-          }
-          if (active === lastTimelineIndex) return;
-          lastTimelineIndex = active;
-          entries.forEach((entry, i) => {
-            entry.dataset.state = i < active ? 'reached' : i === active ? 'current' : 'upcoming';
-          });
-          // Mono counter tied to the same activeIndex.
-          const counter = timelineSection.querySelector<HTMLElement>('[data-timeline-counter]');
-          if (counter) counter.textContent = `${String(active + 1).padStart(2, '0')} / ${String(entries.length).padStart(2, '0')}`;
-        };
-        measureTimelineAnchors();
-        paintTimelineProgress(0);
-        syncTimelineStates(0);
-        if (getTimelineDistance() > 0) {
-          gsap.to(timelineTrack, {
-            x: () => -getTimelineDistance(),
-            ease: 'none',
-            scrollTrigger: {
-              trigger: timelineSection,
-              start: 'top top',
-              end: () => `+=${getTimelineDistance()}`,
-              pin: true,
-              pinSpacing: true,
-              scrub: true,
-              onUpdate: (self) => {
-                paintTimelineProgress(self.progress);
-                syncTimelineStates(self.progress);
-              },
-              // Hide the fixed section rail while this pin owns the viewport
-              // (its ticks read as stray marks over the paper line). Display
-              // only — scroll geometry is unaffected.
-              onToggle: (self) => {
-                document.body.classList.toggle('timeline-pin-active', self.isActive);
-              },
-              onRefresh: (self) => {
-                measureTimelineAnchors();
-                paintTimelineProgress(self.progress);
-                lastTimelineIndex = -1;
-                syncTimelineStates(self.progress);
-              },
-              invalidateOnRefresh: true,
-              anticipatePin: 1,
-              refreshPriority: 1,
-              id: 'timeline-horizontal',
-            },
-          });
-        }
-
-        const refresh = () => ScrollTrigger.refresh();
-        window.addEventListener('resize', refresh);
-        // Late font loads shift marker x positions (stale anchors put the
-        // fill head far past the active dot). onRefresh re-measures and
-        // repaints, so one extra refresh once fonts are in is enough.
-        let timelineDisposed = false;
-        if (typeof document !== 'undefined' && document.fonts) {
-          document.fonts.ready.then(() => {
-            if (!timelineDisposed) ScrollTrigger.refresh();
-          }).catch(() => undefined);
-        }
-        // Late assets below the fold (the lazy GitHub chart above both pins,
-        // the offline fallback swap) shift every pin start after the initial
-        // refresh. One debounced refresh absorbs window load plus each late
-        // image settling (load OR error — the error path swaps the box
-        // height). No per-image work; the debounce collapses bursts.
-        let layoutSettleTimer = 0;
-        const scheduleRefresh = () => {
-          window.clearTimeout(layoutSettleTimer);
-          layoutSettleTimer = window.setTimeout(() => {
-            if (!timelineDisposed) ScrollTrigger.refresh();
-          }, 120);
-        };
-        window.addEventListener('load', scheduleRefresh);
-        const lateImages = Array.from(document.querySelectorAll<HTMLImageElement>('img.github-chart-img'));
-        lateImages.forEach((img) => {
-          if (img.complete) return;
-          img.addEventListener('load', scheduleRefresh);
-          img.addEventListener('error', scheduleRefresh);
-        });
-        ScrollTrigger.refresh();
-        const refreshFrame = window.requestAnimationFrame(refresh);
-        return () => {
-          timelineDisposed = true;
-          document.body.classList.remove('timeline-pin-active');
-          window.removeEventListener('resize', refresh);
-          window.removeEventListener('load', scheduleRefresh);
-          lateImages.forEach((img) => {
-            img.removeEventListener('load', scheduleRefresh);
-            img.removeEventListener('error', scheduleRefresh);
-          });
-          window.clearTimeout(layoutSettleTimer);
-          window.cancelAnimationFrame(refreshFrame);
-          if (projectsTriggerRef.current?.vars.id === 'projects-reveal') projectsTriggerRef.current = null;
-          // Deck owns no visuals off-desktop: drop the settle closure so no
-          // fallback can re-hide card contents on mobile, and strip every
-          // inline style the deck wrote so a desktop -> mobile switch never
-          // strands invisible or offset cards.
-          deckSettleRef.current = null;
-          gsap.set(projectCards, { clearProps: 'all' });
-          gsap.set(projectCardContents, { clearProps: 'all' });
-        };
-      });
-      ScrollTrigger.refresh();
+    const position = pendingPositionRef.current;
+    if (!position) return undefined;
+    pendingPositionRef.current = null;
+    const frame = window.requestAnimationFrame(() => {
+      if (isHome && position.index !== undefined) projectStrip.goTo(position.index, 'instant');
+      window.scrollTo({ top: position.y, behavior: 'instant' });
     });
+    return () => window.cancelAnimationFrame(frame);
+  }, [route, isHome]);
 
-    return () => {
-      matchMedia.revert();
-      context.revert();
-      projectsTriggerRef.current = null;
-      deckSettleRef.current = null;
-      timelineViewport.scrollLeft = 0;
-      gsap.set(timelineTrack, { clearProps: 'transform' });
-    };
-  }, [filter]);
-
-  // Restore scroll after a filter swap without a visible shift. Declared
-  // after the deck rebuild above so it runs later in the same commit, still
-  // pre-paint, and no frame ever shows the unrestored position. Inside the
-  // pin: land on the same relative progress of the new range, so the pinned
-  // frame sits exactly where it was. Outside it: keep the same scrollY,
-  // clamped to the new document height. Mount-safe: pending is null until
-  // a filter click sets it.
-  useLayoutEffect(() => {
-    const saved = pendingFilterRestoreRef.current;
-    pendingFilterRestoreRef.current = null;
-    if (!saved) return;
-    const section = document.getElementById('projects');
-    const freeze = filterFreezeRef.current;
-    filterFreezeRef.current = null;
-    if (section && freeze) section.style.minHeight = freeze.minHeight;
-    document.body.style.overflowAnchor = freeze ? freeze.anchor : '';
-    if (freeze) document.documentElement.style.scrollBehavior = freeze.behavior;
-    ScrollTrigger.refresh();
-    const st = projectsTriggerRef.current;
-    const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-    let target = saved.y;
-    if (saved.wasInside && st && isDesktopDeck()) {
-      target = st.start + saved.progress * (st.end - st.start);
-    }
-    if (st && isDesktopDeck()) {
-      // Any landing strictly inside the new pin range is rounded to the
-      // nearest card slot, so the shown card is exact and the deck snap
-      // has nothing left to drift toward. Landings outside the range keep
-      // the same scrollY untouched.
-      const count = projectListRef.current?.querySelectorAll('.project-card').length ?? 0;
-      const span = st.end - st.start;
-      if (count > 1 && span > 0 && target > st.start + 2 && target < st.end - 2) {
-        const slot = Math.round(((target - st.start) / span) * (count - 1));
-        target = st.start + (slot / (count - 1)) * span;
-      }
-    }
-    target = Math.min(Math.max(0, target), maxY);
-    if (Math.abs(window.scrollY - target) > 1) {
-      window.scrollTo({ top: target, behavior: 'instant' as ScrollBehavior });
-      ScrollTrigger.update();
-    }
-    if (isDesktopDeck()) deckSettleRef.current?.();
-  }, [filter]);
-
-  // Native horizontal-scroll timeline progress (mobile / touch / reduced
-  // motion). The pinned GSAP ScrollTrigger above only exists on
-  // min-width:701px + hover:hover + fine pointer — everywhere else the
-  // viewport scrolls natively (overflow-x:auto) and nothing updated the
-  // progress fill or entry states. This effect owns exactly that case:
-  // it early-returns while the desktop pin is active, so desktop geometry,
-  // scrub, and snap are untouched.
   useEffect(() => {
-    const viewport = timelineViewportRef.current;
-    const track = timelineTrackRef.current;
-    const section = timelineSectionRef.current;
-    if (!viewport || !track) return undefined;
-    const desktopQuery = window.matchMedia('(min-width: 701px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
-
-    let anchors: number[] = [];
-    let barWidth = 0;
-    let lastIndex = -1;
-
-    const measure = () => {
-      const entries = track.querySelectorAll<HTMLElement>('.timeline-entry');
-      const end = track.querySelector<HTMLElement>('.timeline-end');
-      const bar = track.querySelector<HTMLElement>('.timeline-progress');
-      const width = track.scrollWidth;
-      if (!entries.length || width <= 0 || !bar) {
-        anchors = [];
-        barWidth = 0;
-        return;
-      }
-      const markers = Array.from(entries, (entry) => entry.offsetLeft);
-      markers.push(end ? end.offsetLeft : width);
-      anchors = markers;
-      barWidth = bar.clientWidth || width;
-    };
-
-    const fillXForProgress = (progress: number) => {
-      const p = Math.min(1, Math.max(0, progress));
-      if (anchors.length < 2) return p * barWidth;
-      const segments = anchors.length - 1;
-      const t = Math.min(segments, Math.max(0, p * segments));
-      const k = Math.min(segments - 1, Math.floor(t));
-      const frac = t - k;
-      return anchors[k] + (anchors[k + 1] - anchors[k]) * frac;
-    };
-
-    const paint = (progress: number) => {
-      const bar = track.querySelector<HTMLElement>('.timeline-progress');
-      if (!bar) return;
-      const p = Math.min(1, Math.max(0, progress));
-      if (!anchors.length || barWidth <= 0) {
-        bar.style.transform = `scaleX(${p})`;
-        return;
-      }
-      const first = anchors[0];
-      const last = anchors[anchors.length - 1];
-      const fillX = Math.min(last, Math.max(first, fillXForProgress(p)));
-      bar.style.transform = `scaleX(${Math.min(1, Math.max(0, fillX / barWidth))})`;
-    };
-
-    const syncStates = (progress: number) => {
-      const entries = track.querySelectorAll<HTMLElement>('.timeline-entry');
-      if (!entries.length) return;
-      let active: number;
-      if (!anchors.length) {
-        const p = Math.min(1, Math.max(0, progress));
-        active = Math.max(0, Math.min(entries.length - 1, Math.floor(p * entries.length)));
-      } else {
-        const fillX = fillXForProgress(progress);
-        active = 0;
-        for (let i = 0; i < entries.length; i += 1) {
-          if (anchors[i] <= fillX + 0.5) active = i;
-          else break;
-        }
-      }
-      if (active === lastIndex) return;
-      lastIndex = active;
-      entries.forEach((entry, i) => {
-        entry.dataset.state = i < active ? 'reached' : i === active ? 'current' : 'upcoming';
+    if (!isHome || reducedMotion || !('IntersectionObserver' in window)) return undefined;
+    const main = document.querySelector('main');
+    const context = gsap.context(() => {}, main ?? undefined);
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        context.add(() => gsap.fromTo(entry.target, { opacity: 0.8 }, { opacity: 1, duration: 0.25, ease: 'power2.out', clearProps: 'opacity', overwrite: true }));
+        observer.unobserve(entry.target);
       });
-      const counter = section?.querySelector<HTMLElement>('[data-timeline-counter]');
-      if (counter) counter.textContent = `${String(active + 1).padStart(2, '0')} / ${String(entries.length).padStart(2, '0')}`;
-    };
-
-    const progressFromViewport = () => {
-      const max = track.scrollWidth - viewport.clientWidth;
-      if (max <= 0) return 0;
-      return Math.min(1, Math.max(0, viewport.scrollLeft / max));
-    };
-
-    let raf = 0;
-    const render = () => {
-      raf = 0;
-      if (desktopQuery.matches) return;
-      // The desktop pin translates the track; native mode must stay at x:0
-      // so offsetLeft anchors and scrollLeft stay in the same space.
-      if (track.style.transform) track.style.transform = '';
-      const p = progressFromViewport();
-      paint(p);
-      syncStates(p);
-    };
-    const schedule = () => {
-      if (!raf) raf = window.requestAnimationFrame(render);
-    };
-
-    const handleMediaChange = () => {
-      if (desktopQuery.matches) return;
-      measure();
-      lastIndex = -1;
-      schedule();
-    };
-
-    measure();
-    schedule();
-    viewport.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('resize', handleMediaChange);
-    if (typeof desktopQuery.addEventListener === 'function') desktopQuery.addEventListener('change', handleMediaChange);
-    let fontsSettled = false;
-    document.fonts?.ready.then(() => {
-      if (!fontsSettled) {
-        fontsSettled = true;
-        if (!desktopQuery.matches) {
-          measure();
-          lastIndex = -1;
-          schedule();
-        }
-      }
-    }).catch(() => undefined);
-
-    return () => {
-      window.cancelAnimationFrame(raf);
-      viewport.removeEventListener('scroll', schedule);
-      window.removeEventListener('resize', handleMediaChange);
-      if (typeof desktopQuery.removeEventListener === 'function') desktopQuery.removeEventListener('change', handleMediaChange);
-    };
-  }, []);
+    }, { threshold: 0.1 });
+    main?.querySelectorAll('.section-heading-row').forEach((heading) => observer.observe(heading));
+    return () => { observer.disconnect(); context.revert(); };
+  }, [isHome, reducedMotion]);
 
   const commands: PaletteCommand[] = [
     ...navItems.map((item) => ({ id: `jump-${item.id}`, label: item.label, group: 'Jump to', hint: `/${item.id}`, action: () => scrollToSection(item.id, item.label) })),
@@ -1518,7 +856,9 @@ function App({ initialPath }: { initialPath?: string } = {}) {
     ...caseStudyProjects.map((project) => ({ id: `case-${project.id}`, label: `Case study: ${project.title}`, group: 'Case studies', hint: 'read', action: () => openCaseStudy(project) })),
   ];
 
-  const matchingCommands = commands.filter((command) => `${command.label} ${command.group} ${command.hint ?? ''}`.toLowerCase().includes(paletteQuery.toLowerCase()));
+  const matchingCommands = commands
+    .filter((command) => `${command.label} ${command.group} ${command.hint ?? ''}`.toLowerCase().includes(paletteQuery.toLowerCase()))
+    .map((command) => ({ ...command, action: () => { setPaletteOpen(false); command.action(); } }));
 
   const handlePaletteKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
@@ -1538,8 +878,9 @@ function App({ initialPath }: { initialPath?: string } = {}) {
   return (
     <div className="site-shell">
       <div className="noise-layer" aria-hidden="true" />
-      {isHome && <SectionRail activeSection={activeSection} scrollToSection={scrollToSection} />}
-      <Header activeSection={activeSection} mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen} openPalette={() => setPaletteOpen(true)} scrollToSection={scrollToSection} themeMode={themeMode} onTheme={applyTheme} />
+      <Header scrollToSection={scrollToSection} themeMode={themeMode} onTheme={applyTheme} onCommands={() => setPaletteOpen(true)} />
+      {isHome && <FloatingDock activeSection={navSectionFor[activeSection] ?? activeSection} scrollToSection={scrollToSection} />}
+      {isHome && <SectionIndicator activeSection={activeSection} scrollToSection={scrollToSection} />}
       <a ref={resumeDownloadRef} className="sr-only" href="/resume/Joed_De_Villa_Resume.pdf" download="Joed_De_Villa_Resume.pdf" type="application/pdf" tabIndex={-1} aria-hidden="true">Download résumé</a>
 
       {missingPath ? (
@@ -1547,7 +888,7 @@ function App({ initialPath }: { initialPath?: string } = {}) {
         <NotFoundScreen path={missingPath} onHome={goHome} onNavigate={goToSlug} onPalette={openPaletteFrom404} />
       </main>
       ) : caseStudyProject ? (
-      <CaseStudyPage project={caseStudyProject} nextProject={nextCaseStudy} onHome={goHome} onBack={() => scrollToSection('projects', 'Projects')} onOpenProject={openCaseStudy} />
+      <CaseStudyPage project={caseStudyProject} nextProject={nextCaseStudy} onHome={goHome} onBack={() => scrollToSection('projects', 'Projects', homePositionRef.current?.index ?? 0)} onOpen={openCaseStudy} />
       ) : (
       <main>
         <ErrorBoundary name="Hero" variant="section">
@@ -1610,16 +951,27 @@ function App({ initialPath }: { initialPath?: string } = {}) {
 
         <ErrorBoundary name="Projects" variant="section">
         <section className="ink-section projects-section" id="projects" aria-labelledby="projects-title">
-            <div ref={projectsFrameRef} className="container projects-pin-frame">
+            <div ref={projectsFrameRef} className="container projects-frame">
               <div className="projects-intro">
               <div className="section-heading-row projects-heading"><div><h2 id="projects-title">Production systems<br /><em>I’ve built</em></h2></div><div className="heading-side"><SectionLabel>Featured Projects</SectionLabel><p className="section-subheading">Evidence over adjectives.<br />Open a case file.</p></div></div>
-              </div><div className="filter-bar" role="tablist" aria-label="Filter projects by category">{filters.map((option) => <button key={option} className={`filter-button ${filter === option ? 'is-selected' : ''}`} role="tab" aria-selected={filter === option} onPointerDown={(event) => { if (event.pointerType === 'mouse') handleFilterChange(option, event.currentTarget); }} onClick={(event) => handleFilterChange(option, event.currentTarget)}><span className="filter-count">{option === 'All' ? projects.length : projects.filter((project) => project.categories.includes(option)).length}</span>{option}</button>)}</div><div className="projects-scroll-stage" ref={projectsStageRef}><div className="project-list project-deck" ref={projectListRef}>{visibleProjects.map((project) => <ProjectCard key={project.id} project={project} inspectProject={openInspection} openCaseStudy={openCaseStudy} />)}{visibleProjects.length === 0 && <EmptyDeckCard resetFilter={() => handleFilterChange('All')} />}</div></div>
+              </div>
+              <div className="strip-toolbar">
+                <p className="strip-hint">Browse projects <span aria-hidden="true">↔</span></p>
+                <StripControls label="projects" strip={projectStrip} count={projects.length} />
+              </div>
+              <div className="project-list project-strip" ref={(node) => { projectStrip.ref.current = node; projectListRef.current = node; }} tabIndex={0} role="region" aria-roledescription="carousel" aria-label="Production systems" onKeyDown={projectStrip.onKeyDown}>
+                {projects.map((project) => <ProjectCard key={project.id} project={project} openCaseStudy={openCaseStudy} />)}
+              </div>
+              <div className="project-pagination" role="group" aria-label="Choose a project">
+                {projects.map((project, index) => <button type="button" key={project.id} aria-label={`Project ${index + 1}: ${project.title}`} aria-current={(projectsTriggerRef.current ? activeProject : projectStrip.active) === index ? 'true' : undefined} onClick={() => goToProject(index)} />)}
+              </div>
+              <p className="sr-only" role="status">{projectStrip.announcement}</p>
 </div>
         </section>
         </ErrorBoundary>
 
         <ErrorBoundary name="Experience" variant="section">
-        <TimelineSection scrollToSection={scrollToSection} sectionRef={timelineSectionRef} viewportRef={timelineViewportRef} trackRef={timelineTrackRef} />
+        <TimelineSection scrollToSection={scrollToSection} />
         </ErrorBoundary>
 
         <ErrorBoundary name="Certifications" variant="section">
@@ -1661,38 +1013,187 @@ function App({ initialPath }: { initialPath?: string } = {}) {
       <div className="toast-region" aria-live="polite" aria-atomic="true">{toasts.map((toast) => <div className="toast" key={toast.id}><span className="toast-mark">✓</span>{toast.message}</div>)}</div>
 
       {paletteOpen && <CommandPalette inputRef={paletteInputRef} query={paletteQuery} setQuery={setPaletteQuery} selectedCommand={selectedCommand} setSelectedCommand={setSelectedCommand} commands={matchingCommands} onKeyDown={handlePaletteKeyDown} close={() => setPaletteOpen(false)} />}
-      {inspectionProject && <InspectionModal project={inspectionProject} close={() => closeInspection()} openCaseStudy={openCaseStudy} />}
     </div>
   );
 }
 
-function SectionRail({ activeSection, scrollToSection }: { activeSection: string; scrollToSection: (id: string, label: string) => void }) {
+function StripControls({ label, strip, count }: { label: string; strip: ReturnType<typeof useNativeStrip>; count: number }) {
   return (
-    <nav className="section-rail" aria-label="Section navigation">
-      {railItems.map((item) => (
-        <button
-          key={item.id}
-          className={`rail-tick${activeSection === item.id ? ' is-active' : ''}`}
-          onClick={() => scrollToSection(item.id, item.label)}
-          aria-label={`Go to ${item.label}`}
-          aria-current={activeSection === item.id ? 'true' : undefined}
-        >
-          <span className="rail-label" aria-hidden="true">{item.label}</span>
-          <span className="tick-bar" aria-hidden="true" />
-        </button>
+    <div className="strip-controls" role="group" aria-label={`Browse ${label}`}>
+      <span className="strip-counter" aria-hidden="true">{String(strip.active + 1).padStart(2, '0')} / {String(count).padStart(2, '0')}</span>
+      <button type="button" aria-label={`Previous ${label}`} aria-disabled={!strip.canPrevious} onClick={strip.canPrevious ? strip.previous : undefined}><span aria-hidden="true">←</span></button>
+      <button type="button" aria-label={`Next ${label}`} aria-disabled={!strip.canNext} onClick={strip.canNext ? strip.next : undefined}><span aria-hidden="true">→</span></button>
+    </div>
+  );
+}
+
+function SectionIndicator({ activeSection, scrollToSection }: { activeSection: string; scrollToSection: (id: string, label: string) => void }) {
+  const [nativeTracking, setNativeTracking] = useState(false);
+  useEffect(() => setNativeTracking(CSS.supports('scroll-target-group: auto')), []);
+  useEffect(() => {
+    if (!nativeTracking) return undefined;
+    let frame = 0;
+    let timer = 0;
+    const sync = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const current = document.querySelector('.section-rail a:target-current');
+        document.querySelectorAll('.section-rail a').forEach((link) => {
+          if (link === current) link.setAttribute('aria-current', 'location');
+          else link.removeAttribute('aria-current');
+        });
+      });
+    };
+    const onScroll = () => { clearTimeout(timer); timer = window.setTimeout(sync, 120); };
+    sync();
+    const event = 'onscrollend' in window ? 'scrollend' : 'scroll';
+    const listener = event === 'scrollend' ? sync : onScroll;
+    window.addEventListener(event, listener, { passive: true });
+    return () => { window.removeEventListener(event, listener); cancelAnimationFrame(frame); clearTimeout(timer); };
+  }, [nativeTracking]);
+  const labels = ['Home', 'About', 'Stack', 'GitHub activity', 'Projects', 'Timeline', 'Certifications', 'Contact'];
+  return (
+    <nav className="section-rail" aria-label="Page sections">
+      {sectionOrder.map((id, index) => (
+        <a key={id} href={`#${id}`} className="rail-tick" aria-label={labels[index]} aria-current={activeSection === id ? 'location' : undefined} onClick={(event) => { event.preventDefault(); scrollToSection(id, labels[index]); }}>
+          <span className="tick-bar" aria-hidden="true" /><span className="rail-label" aria-hidden="true">{labels[index]}</span>
+        </a>
       ))}
     </nav>
   );
 }
 
-function ShortcutGlyph() {
-  const isMac = typeof navigator !== 'undefined'
-    && (/mac/i.test(navigator.platform || '') || /macintosh/i.test(navigator.userAgent || ''));
-  return <kbd>{isMac ? '\u2318K' : 'Ctrl K'}</kbd>;
+function ThemeCycle({ mode, onSelect }: { mode: ThemeMode; onSelect: (mode: ThemeMode, el: HTMLElement | null) => void }) {
+  const order: ThemeMode[] = ['system', 'light', 'dark'];
+  const labels: Record<ThemeMode, string> = { system: 'System theme', light: 'Light theme', dark: 'Dark theme' };
+  const next = order[(order.indexOf(mode) + 1) % order.length];
+  return (
+    <button
+      type="button"
+      className="theme-cycle"
+      onClick={(event) => onSelect(next, event.currentTarget)}
+      aria-label={`Theme: ${labels[mode]}. Switch to ${labels[next]}.`}
+      title={`Theme: ${labels[mode]}`}
+    >
+      <ThemeGlyph kind={mode} />
+    </button>
+  );
 }
 
-function Header({ activeSection, mobileNavOpen, setMobileNavOpen, openPalette, scrollToSection, themeMode, onTheme }: { activeSection: string; mobileNavOpen: boolean; setMobileNavOpen: (open: boolean) => void; openPalette: () => void; scrollToSection: (id: string, label: string) => void; themeMode: ThemeMode; onTheme: (mode: ThemeMode, anchor?: HTMLElement | 'center' | null) => void }) {
-  return <header className="site-header"><div className="container header-inner"><button className="wordmark" onClick={() => scrollToSection('about', 'About')} aria-label="JEDV — go to top">JEDV<span className="wordmark-cursor" aria-hidden="true">_</span></button><nav className="desktop-nav" aria-label="Primary navigation">{navItems.map((item) => <button key={item.id} className={activeSection === item.id ? 'active' : ''} onClick={() => scrollToSection(item.id, item.label)}>{item.label}</button>)}</nav><div className="header-actions"><ThemeControl mode={themeMode} onSelect={(mode, el) => onTheme(mode, el)} /><button className="jump-button" onClick={openPalette}>Jump <ShortcutGlyph /></button><button className="mobile-menu-button" aria-expanded={mobileNavOpen} aria-controls="mobile-nav" onClick={() => setMobileNavOpen(!mobileNavOpen)}><span className="sr-only">{mobileNavOpen ? 'Close menu' : 'Open menu'}</span><span className="menu-lines" aria-hidden="true"><i /><i /></span></button></div></div>{mobileNavOpen && <nav id="mobile-nav" className="mobile-nav" aria-label="Mobile navigation">{navItems.map((item) => <button key={item.id} className={activeSection === item.id ? 'active' : ''} onClick={() => scrollToSection(item.id, item.label)}>{item.label}<ArrowUpRight /></button>)}<button onClick={openPalette}>Open command palette <ShortcutGlyph /></button><div className="mobile-theme-row"><span>Theme</span><ThemeControl mode={themeMode} onSelect={(mode, el) => onTheme(mode, el)} /></div></nav>}</header>;
+function Header({ scrollToSection, themeMode, onTheme, onCommands }: { scrollToSection: (id: string, label: string) => void; themeMode: ThemeMode; onTheme: (mode: ThemeMode, anchor?: HTMLElement | 'center' | null) => void; onCommands: () => void }) {
+  return (
+    <header className="site-header">
+      <div className="container header-inner">
+        <button className="wordmark" onClick={() => scrollToSection('hero', 'Home')} aria-label="JEDV — go to top">JEDV<span className="wordmark-cursor" aria-hidden="true">_</span></button>
+        <div className="header-actions">
+          <ThemeCycle mode={themeMode} onSelect={(mode, el) => onTheme(mode, el)} />
+          <button className="command-trigger" type="button" onClick={onCommands} aria-label="Open command palette (Ctrl+K or Command+K)" title="Commands · Ctrl+K / ⌘K">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 6 6-6 6M13 18h7" /></svg>
+            <kbd aria-hidden="true">⌘K</kbd>
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+const DOCK_ICONS: Record<string, (props: { size?: number; strokeWidth?: number }) => ReactNode> = {
+  about: (props) => (
+    <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21v-2a8 8 0 0 1 16 0v2" />
+    </svg>
+  ),
+  projects: (props) => (
+    <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+      <path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1" />
+      <path d="M9 13h6M9 17h4" />
+    </svg>
+  ),
+  experience: (props) => (
+    <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="7" width="20" height="14" rx="2" />
+      <path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2" />
+      <line x1="8" y1="12" x2="16" y2="12" />
+    </svg>
+  ),
+  certifications: (props) => (
+    <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="9" r="6" />
+      <path d="M8.21 13.89L7 22l5-3 5 3-1.21-8.11" />
+    </svg>
+  ),
+  contact: (props) => (
+    <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="M22 7l-10 6L2 7" />
+    </svg>
+  ),
+};
+
+const DockItem = ({ id, label, active, onClick }: { id: string; label: string; active: boolean; onClick: () => void }) => {
+  const Icon = DOCK_ICONS[id];
+  return (
+    <button type="button" className={`dock-item ${active ? 'is-active' : ''}`} id={`dock-${id}`} aria-label={label} aria-current={active ? 'location' : undefined} onClick={onClick}>
+      <span className="dock-item-glyph" aria-hidden="true"><Icon size={20} strokeWidth={1.5} /></span>
+      <span className="dock-tooltip" aria-hidden="true">{label}</span>
+    </button>
+  );
+};
+
+function FloatingDock({ activeSection, scrollToSection }: { activeSection: string; scrollToSection: (id: string, label: string) => void }) {
+  const dockSections = [
+    { id: 'about', label: 'About' },
+    { id: 'projects', label: 'Projects' },
+    { id: 'experience', label: 'Experience' },
+    { id: 'certifications', label: 'Certifications' },
+    { id: 'contact', label: 'Contact' },
+  ];
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  const indicatorReady = useRef(false);
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const indicator = indicatorRef.current;
+    if (!surface || !indicator) return undefined;
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const position = () => {
+      const button = surface.querySelector<HTMLButtonElement>('.dock-item.is-active');
+      if (!button) return;
+      // Layout offsets ignore glyph hover transforms. The shell never animates.
+      const x = button.offsetLeft;
+      const reduce = motionQuery.matches;
+      gsap.to(indicator, { x, autoAlpha: 1, duration: indicatorReady.current && !reduce ? 0.3 : 0, ease: 'power3.out', overwrite: true });
+      indicatorReady.current = true;
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(surface);
+    motionQuery.addEventListener('change', position);
+    return () => {
+      observer.disconnect();
+      motionQuery.removeEventListener('change', position);
+      gsap.killTweensOf(indicator);
+    };
+  }, [activeSection]);
+
+  return (
+    <nav className="floating-dock" aria-label="Main navigation">
+      <div className="dock-surface" ref={surfaceRef}>
+        <span className="dock-indicator" ref={indicatorRef} aria-hidden="true" />
+        {dockSections.map((item) => (
+          <DockItem
+            key={item.id}
+            id={item.id}
+            label={item.label}
+            active={activeSection === item.id}
+            onClick={() => scrollToSection(item.id, item.label)}
+          />
+        ))}
+      </div>
+    </nav>
+  );
 }
 
 function HeroPortrait({ variant }: { variant: 'side' | 'inline' }) {
@@ -1725,6 +1226,21 @@ function HeroPortrait({ variant }: { variant: 'side' | 'inline' }) {
 
 function GitHubActivity() {
   const [chartFailed, setChartFailed] = useState(false);
+  const [chartHintVisible, setChartHintVisible] = useState(true);
+  const chartScrollRef = useRef<HTMLDivElement>(null);
+  const chartAutoPositionRef = useRef(false);
+  const chartAutoPositionTimerRef = useRef<number | null>(null);
+  const scrollChartToNewest = () => {
+    const scroller = chartScrollRef.current;
+    if (!scroller) return;
+    chartAutoPositionRef.current = true;
+    scroller.scrollLeft = scroller.scrollWidth;
+    if (chartAutoPositionTimerRef.current !== null) window.clearTimeout(chartAutoPositionTimerRef.current);
+    chartAutoPositionTimerRef.current = window.setTimeout(() => {
+      chartAutoPositionRef.current = false;
+      chartAutoPositionTimerRef.current = null;
+    }, 120);
+  };
   // Contribution cells embedded at build time (see scripts/prerender.mjs):
   // [column, row, level 0-4, date, count]. Null on SSR or when the build
   // fetch failed, in which case the live fetch or upstream image is used.
@@ -1828,6 +1344,17 @@ function GitHubActivity() {
       ],
     };
   }, [effectiveData]);
+  useEffect(() => {
+    const scroller = chartScrollRef.current;
+    if (!scroller) return undefined;
+    scrollChartToNewest();
+    const observer = new ResizeObserver(scrollChartToNewest);
+    observer.observe(scroller);
+    return () => {
+      observer.disconnect();
+      if (chartAutoPositionTimerRef.current !== null) window.clearTimeout(chartAutoPositionTimerRef.current);
+    };
+  }, [effectiveData, chartFailed]);
   const formatCellDate = (date: string) => {
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const parts = date.split('-');
@@ -1849,7 +1376,23 @@ function GitHubActivity() {
               <span>23-74173-cpu / contributions</span>
               <a href="https://github.com/23-74173-cpu" target="_blank" rel="noreferrer">View profile ↗</a>
             </div>
-            <div className="github-chart-link">
+            <div
+              className="github-chart-link"
+              ref={chartScrollRef}
+              role="region"
+              aria-label="GitHub contribution chart, newest weeks shown first"
+              onScroll={() => { if (!chartAutoPositionRef.current) setChartHintVisible(false); }}
+              onTouchStart={() => setChartHintVisible(false)}
+            >
+              <div className="github-chart-fade" aria-hidden="true" style={{ display: 'none' }} />
+              {effectiveData && chartLayout && !chartFailed && (
+                <div className="github-weekday-rail" aria-hidden="true" style={{ display: 'none' }}>
+                  {chartLayout.weekdays.map((day) => (
+                    <span key={day.text} style={{ top: `${chartLayout.y0 + day.row * chartLayout.step + chartLayout.size / 2 - 8}px` }}>{day.text}</span>
+                  ))}
+                </div>
+              )}
+              <span className={`github-chart-scroll-hint${chartHintVisible && !chartFailed ? ' is-visible' : ''}`} aria-hidden="true" style={{ display: 'none' }}><span>← SCROLL</span></span>
               {chartFailed ? (
                 <div className="github-chart-fallback" role="status">
                   <span>Contribution chart unavailable offline.</span>
@@ -1880,7 +1423,7 @@ function GitHubActivity() {
                     {chartLayout.weekdays.map((day) => (
                       <text
                         key={day.text}
-                        className="gh-axis"
+                        className="gh-axis gh-weekday-axis"
                         x={chartLayout.x0 - 6}
                         y={chartLayout.y0 + day.row * chartLayout.step + chartLayout.size / 2}
                         textAnchor="end"
@@ -1921,6 +1464,7 @@ function GitHubActivity() {
                     height="104"
                     className="github-chart-img no-copy-img"
                     draggable={false}
+                    onLoad={scrollChartToNewest}
                     onError={() => setChartFailed(true)}
                   />
                 </a>
@@ -1960,28 +1504,281 @@ function SkillGroup({ label, items }: { label: string; items: SkillItem[] }) {
   })}</div></div>;
 }
 
-function ProjectCard({ project, inspectProject, openCaseStudy }: { project: Project; inspectProject: (project: Project) => void; openCaseStudy: (project: Project) => void }) {
-  const longTitle = project.title.length > 24;
-  const caseHref = project.caseStudy ? `/projects/${project.id}` : null;
-  return <article className={`project-card project-${project.status.toLowerCase().replace(' ', '-')}`} id={project.id}><div className="project-card-content"><div className="project-number" aria-hidden="true">{project.number}</div><div className="project-main"><div className="project-topline"><StatusBadge status={project.status} /><span className="project-meta">{project.role} <span aria-hidden="true">·</span> {project.year}</span>{project.featured && <span className="project-featured">Featured</span>}</div><h3 className={longTitle ? 'project-title-long' : undefined}>{project.title}</h3>{project.subtitle && <p className="project-subtitle">{project.subtitle}</p>}{project.outcome && <div className="project-impact"><span>Outcome</span><p>{project.outcome}</p></div>}{project.stack.length > 0 && <div className="stack-row" role="group" aria-label={`${project.title} technology stack`}>{project.stack.map((item) => <span key={item}>{item}</span>)}</div>}</div><div className="project-controls">{caseHref && <a className="project-case-link" href={caseHref} onClick={(event) => { event.preventDefault(); openCaseStudy(project); }}>Case study <ArrowUpRight /></a>}<button className="project-jump" onClick={() => inspectProject(project)} aria-label={`Inspect ${project.title}`}>Inspect <ArrowUpRight /></button></div>{project.details.length > 0 && <div className="project-details"><div className="details-label">SELECTED CONTRIBUTIONS</div><ul>{project.details.slice(0, 2).map((detail) => <li key={detail}>{detail}</li>)}</ul>{caseHref && <a className="project-case-link details-case-link" href={caseHref} onClick={(event) => { event.preventDefault(); openCaseStudy(project); }}>Read full case study <ArrowUpRight /></a>}</div>}</div></article>;
+function ProjectVisual({ visual, index }: { visual: Project['visual']; index: string }) {
+  const diagram = visual ?? { label: 'SYSTEM FLOW', nodes: ['INPUT', 'PROCESS', 'OUTPUT'] as [string, string, string] };
+  return (
+    <div className="project-visual" data-visual={diagram.label} aria-hidden="true">
+      <div className="project-visual-head"><span>{diagram.label}</span><span>MAP / {index}</span></div>
+      <svg viewBox="0 0 520 320" preserveAspectRatio="xMidYMid meet">
+        <path className="visual-flow" d="M164 160h26m-7-7 7 7-7 7m146-7h26m-7-7 7 7-7 7" />
+        <path className="visual-axis" d="M24 66h472M24 254h472" />
+        {diagram.nodes.map((node, nodeIndex) => {
+          const x = 24 + nodeIndex * 166;
+          return (
+            <g className="visual-node" key={`${node}-${nodeIndex}`}>
+              <rect x={x} y="124" width="140" height="72" />
+              <circle cx={x + 16} cy="143" r="3" />
+              <text className="visual-node-index" x={x + 28} y="146">STAGE 0{nodeIndex + 1}</text>
+              <text className="visual-node-label" x={x + 12} y="174">{node}</text>
+            </g>
+          );
+        })}
+        <path className="visual-tick" d="M24 54v24m472-24v24M24 242v24m472-24v24" />
+      </svg>
+      <div className="project-visual-foot"><span>CONNECTED SYSTEMS</span><span>3 NODES</span></div>
+    </div>
+  );
 }
 
-// Placeholder deck card for the 0-result filter. Same markup, size and
-// classes as a real card (so the deck query and layout stay stable), but
-// inert: no project number, no case file, not counted anywhere.
-function EmptyDeckCard({ resetFilter }: { resetFilter: () => void }) {
-  const pressRef = useRef(false);
-  return <article className="project-card project-card-empty" aria-label="No projects match this filter"><div className="project-card-content"><div className="project-number" aria-hidden="true" /><div className="project-main"><div className="project-topline"><span className="project-repo">NO RESULTS</span></div><h3>Nothing here yet</h3><p className="project-subtitle">No projects match this filter right now. Check back soon.</p></div><div className="project-controls"><button className="details-button" onPointerDown={(event) => { if (event.pointerType === 'mouse') { pressRef.current = true; resetFilter(); } }} onClick={() => { if (pressRef.current) pressRef.current = false; else resetFilter(); }}>Show all projects <ArrowUpRight /></button></div></div></article>;
+function ProjectCard({ project, openCaseStudy }: { project: Project; openCaseStudy: (project: Project) => void }) {
+  const taglineText = project.tagline ?? project.summary;
+  const tagline = taglineText.length <= 140
+    ? taglineText
+    : `${taglineText.slice(0, 137).replace(/\s+\S*$/, '')}…`;
+  const metrics = project.metrics ?? [];
+  return (
+    <article className={`project-card project-${project.status.toLowerCase().replace(' ', '-')}`} id={project.id} role="group" aria-roledescription="slide" aria-label={`${project.number} of ${projects.length}: ${project.title}`} tabIndex={0}>
+      <div className="project-card-content">
+        <ProjectVisual visual={project.visual} index={project.number} />
+        <div className="project-card-main">
+          <div className="project-card-head">
+            <span className="project-number">PROJECT {project.number} / 11</span>
+            <StatusBadge status={project.status} />
+          </div>
+          <h3>{project.title}</h3>
+          <p className="project-tagline">{tagline}</p>
+          {metrics.length > 0 && (
+            <div className="project-metrics" role="group" aria-label={`${project.title} metrics`}>
+              {metrics.map((metric, metricIndex) => (
+                <div className="project-metric" key={`${metric.label}-${metricIndex}`}>
+                  {metric.value && <span className="project-metric-value">{metric.value}</span>}
+                  <span className="project-metric-label">{metric.label}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {project.stack.length > 0 && (
+            <div className="project-tech-tags" role="group" aria-label={`${project.title} technology stack`}>
+              {project.stack.map((item) => <span key={item}>{item}</span>)}
+            </div>
+          )}
+        </div>
+        <a className="project-case-link" href={`/projects/${project.id}`} onClick={(event) => { event.preventDefault(); openCaseStudy(project); }}>
+          <span className="project-footer-meta">{project.role} <span aria-hidden="true">·</span> {project.year}</span>
+          <span className="project-footer-label">Open case file</span>
+          <ArrowUpRight />
+        </a>
+      </div>
+    </article>
+  );
 }
 
 // Timeline reads newest → oldest, left to right. Sorted here by the explicit
 // `date` field — never a blind reversal — and only for this section. The
 // pinned project deck and every other consumer keep their own order.
 const timelineOrdered = [...timeline].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+const timelineYearGroups = timelineOrdered.reduce<Array<{ year: string; entries: typeof timelineOrdered }>>((groups, entry) => {
+  const group = groups.find((item) => item.year === entry.year);
+  if (group) group.entries.push(entry);
+  else groups.push({ year: entry.year, entries: [entry] });
+  return groups;
+}, []);
 
-function TimelineSection({ scrollToSection, sectionRef, viewportRef, trackRef }: { scrollToSection: (id: string, label: string) => void; sectionRef: RefObject<HTMLElement | null>; viewportRef: RefObject<HTMLDivElement | null>; trackRef: RefObject<HTMLDivElement | null> }) {
+function highlightTimelineNumbers(text: string): ReactNode {
+  const pattern = /(?:<\s*)?\d[\d,]*(?:\.\d+)?(?:\s*(?:\+|%|[a-z]+(?:-[a-z]+)?))?/gi;
+  const matches = [...text.matchAll(pattern)];
+  if (!matches.length) return text;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  matches.forEach((match, index) => {
+    const start = match.index ?? cursor;
+    if (start > cursor) parts.push(text.slice(cursor, start));
+    parts.push(<strong className="timeline-number-highlight" key={`number-${index}`}>{match[0]}</strong>);
+    cursor = start + match[0].length;
+  });
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts;
+}
+
+const timelineTypeLabels: Record<TimelineBadge, string> = {
+  Experience: 'WORK',
+  Certification: 'CERT',
+  Education: 'EDU',
+  Achievement: 'AWARD',
+};
+
+function TimelineSection({ scrollToSection }: { scrollToSection: (id: string, label: string) => void }) {
+  const strip = useNativeStrip('.timeline-entry');
+  const sectionRef = useRef<HTMLElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
   const legend: TimelineBadge[] = ['Experience', 'Education', 'Certification', 'Achievement'];
-  return <section ref={sectionRef} className="timeline-section" id="experience" aria-labelledby="experience-title"><div className="container"><div className="section-heading-row"><h2 id="experience-title">Timeline</h2><div className="heading-side"><SectionLabel>Experience &amp; credentials</SectionLabel><p className="section-subheading timeline-hint">Newest first <span aria-hidden="true">·</span> Scroll <span aria-hidden="true">→</span></p></div></div><div className="timeline-badges" role="group" aria-label="Timeline categories">{legend.map((badge) => <span key={badge} className={`timeline-legend badge-${badge.toLowerCase()}`}>{badge}</span>)}</div><div className="timeline-viewport" ref={viewportRef} dir="ltr" tabIndex={0} role="region" aria-label="Timeline entries"><div className="timeline-track" ref={trackRef}><div className="timeline-progress" aria-hidden="true" /><div className="timeline-start" aria-hidden="true"><span className="timeline-start-square" /><span className="timeline-start-label">NOW</span></div>{timelineOrdered.map((entry, index) => <article className="timeline-entry" data-state={index === 0 ? 'current' : 'upcoming'} key={`${entry.date}-${entry.title}`}><div className="timeline-year">{entry.year}</div><div className="timeline-entry-body"><span className={`timeline-badge badge-${entry.badge.toLowerCase()}`}>{entry.badge}</span><h3>{entry.title}</h3><p className="timeline-role">{entry.role} <span>·</span> {entry.organization}</p><p>{entry.description}</p></div></article>)}<div className="timeline-end" aria-hidden="true"><span className="timeline-end-square" /><span className="timeline-end-label">2023</span></div></div></div><div className="timeline-footer"><button className="timeline-cta" onClick={() => scrollToSection('contact', 'Contact')}>Start a conversation <ArrowUpRight /></button><span className="timeline-counter" data-timeline-counter aria-hidden="true">01 / {String(timelineOrdered.length).padStart(2, '0')}</span></div></div></section>;
+  useLayoutEffect(() => {
+    const section = sectionRef.current;
+    const viewport = viewportRef.current;
+    const track = trackRef.current;
+    if (!section || !viewport || !track) return undefined;
+
+    const media = gsap.matchMedia();
+    media.add('(min-width: 701px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)', () => {
+      const entries = Array.from(track.querySelectorAll<HTMLElement>('.timeline-entry'));
+      if (entries.length < 2) return undefined;
+      viewport.scrollLeft = 0;
+      gsap.set(track, { x: 0 });
+      const getLastEntryCenter = () => entries[entries.length - 1].offsetLeft + entries[entries.length - 1].offsetWidth / 2;
+      const getTimelineDistance = () => Math.max(getLastEntryCenter() - viewport.clientWidth / 2, 0);
+      let anchors: number[] = [];
+      let barWidth = 0;
+      let lastActive = -1;
+      const measure = () => {
+        const end = track.querySelector<HTMLElement>('.timeline-end');
+        const bar = track.querySelector<HTMLElement>('.timeline-progress');
+        const width = track.scrollWidth;
+        if (!bar || width <= 0) { anchors = []; barWidth = 0; return; }
+        anchors = [...entries.map((entry) => entry.offsetLeft), end?.offsetLeft ?? width];
+        barWidth = bar.clientWidth || width;
+      };
+      const fillX = (progress: number) => {
+        const p = Math.min(1, Math.max(0, progress));
+        const segments = anchors.length - 1;
+        const t = Math.min(segments, Math.max(0, p * segments));
+        const i = Math.min(segments - 1, Math.floor(t));
+        return anchors[i] + (anchors[i + 1] - anchors[i]) * (t - i);
+      };
+      const paint = (progress: number) => {
+        const bar = track.querySelector<HTMLElement>('.timeline-progress');
+        if (!bar) return;
+        if (!anchors.length || barWidth <= 0) { bar.style.transform = `scaleX(${progress})`; return; }
+        const x = Math.min(anchors.at(-1)!, Math.max(anchors[0], fillX(progress)));
+        bar.style.transform = `scaleX(${Math.min(1, Math.max(0, x / barWidth))})`;
+      };
+      const updateEntries = (progress: number) => {
+        const x = anchors.length ? fillX(progress) : progress * track.scrollWidth;
+        let active = 0;
+        entries.forEach((entry, index) => { if (anchors.length ? anchors[index] <= x + 0.5 : index <= progress * entries.length) active = index; });
+        if (active === lastActive) return;
+        lastActive = active;
+        entries.forEach((entry, index) => { entry.dataset.state = index < active ? 'reached' : index === active ? 'current' : 'upcoming'; });
+        const counter = section.querySelector<HTMLElement>('[data-timeline-counter]');
+        if (counter) counter.textContent = `${String(active + 1).padStart(2, '0')} / ${String(entries.length).padStart(2, '0')}`;
+      };
+      measure();
+      paint(0);
+      updateEntries(0);
+      let tween: gsap.core.Tween | null = null;
+      if (getTimelineDistance() > 0) {
+        tween = gsap.to(track, {
+          x: () => -getTimelineDistance(),
+          ease: 'none',
+          scrollTrigger: {
+            trigger: section,
+            start: 'top top',
+            end: () => `+=${getTimelineDistance()}`,
+            pin: true,
+            pinSpacing: true,
+            scrub: true,
+            onUpdate: (self) => { paint(self.progress); updateEntries(self.progress); },
+            onToggle: (self) => document.body.classList.toggle('timeline-pin-active', self.isActive),
+            onRefresh: (self) => { measure(); paint(self.progress); lastActive = -1; updateEntries(self.progress); },
+            invalidateOnRefresh: true,
+            anticipatePin: 1,
+            refreshPriority: 1,
+            id: 'timeline-horizontal',
+          },
+        });
+      }
+      const refresh = () => ScrollTrigger.refresh();
+      window.addEventListener('resize', refresh);
+      let disposed = false;
+      document.fonts?.ready.then(() => { if (!disposed) refresh(); }).catch(() => undefined);
+      let settleTimer = 0;
+      const scheduleRefresh = () => {
+        window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(() => { if (!disposed) refresh(); }, 120);
+      };
+      window.addEventListener('load', scheduleRefresh);
+      const lateImages = Array.from(document.querySelectorAll<HTMLImageElement>('img.github-chart-img'));
+      lateImages.filter((img) => !img.complete).forEach((img) => {
+        img.addEventListener('load', scheduleRefresh);
+        img.addEventListener('error', scheduleRefresh);
+      });
+      ScrollTrigger.refresh();
+      const refreshFrame = window.requestAnimationFrame(refresh);
+      return () => {
+        disposed = true;
+        window.removeEventListener('resize', refresh);
+        window.removeEventListener('load', scheduleRefresh);
+        lateImages.forEach((img) => { img.removeEventListener('load', scheduleRefresh); img.removeEventListener('error', scheduleRefresh); });
+        window.clearTimeout(settleTimer);
+        window.cancelAnimationFrame(refreshFrame);
+        document.body.classList.remove('timeline-pin-active');
+        tween?.scrollTrigger?.kill();
+        tween?.kill();
+        gsap.set(track, { clearProps: 'transform' });
+      };
+    });
+    return () => media.revert();
+  }, []);
+  return (
+    <section ref={sectionRef} className="timeline-section" id="experience" aria-labelledby="experience-title">
+      <div className="container">
+        <div className="section-heading-row">
+          <h2 id="experience-title">Timeline</h2>
+          <div className="heading-side"><SectionLabel>Experience &amp; credentials</SectionLabel><p className="section-subheading timeline-hint">Newest first <span aria-hidden="true">·</span> Scroll <span aria-hidden="true">→</span></p></div>
+        </div>
+        <div className="timeline-mobile-legend" aria-label="Timeline entry types" style={{ display: 'none' }}>
+          <span><b aria-hidden="true">■</b> Work</span>
+          <span><b aria-hidden="true">□</b> Cert</span>
+          <span><b aria-hidden="true">◆</b> Edu</span>
+          <span><b aria-hidden="true">●</b> Award</span>
+        </div>
+        <div className="timeline-toolbar">
+          <div className="timeline-badges" role="group" aria-label="Timeline categories">{legend.map((badge) => <span key={badge} className={`timeline-legend badge-${badge.toLowerCase()}`}>{badge}</span>)}</div>
+          <StripControls label="timeline entries" strip={strip} count={timelineOrdered.length} />
+        </div>
+        <div className="timeline-mobile-list" aria-label="Timeline grouped by year" style={{ display: 'none' }}>
+          {timelineYearGroups.map((group) => (
+            <section className="timeline-year-group" key={group.year} aria-labelledby={`timeline-mobile-year-${group.year}`}>
+              <h3 className="timeline-mobile-year" id={`timeline-mobile-year-${group.year}`}>
+                <span>{group.year}</span><span className="timeline-year-count">· {String(group.entries.length).padStart(2, '0')}</span>
+              </h3>
+              <div className="timeline-mobile-entries">
+                {group.entries.map((entry) => (
+                  <article className={`timeline-mobile-entry type-${entry.badge.toLowerCase()}`} key={`${entry.date}-${entry.title}`}>
+                    <p className="timeline-mobile-meta"><span>{timelineTypeLabels[entry.badge]}</span><span aria-hidden="true">·</span>{entry.role}<span aria-hidden="true">·</span>{entry.organization}</p>
+                    <h4>{entry.title}</h4>
+                    <p className="timeline-mobile-description">{highlightTimelineNumbers(entry.description)}</p>
+                  </article>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+        <div className="timeline-viewport" ref={(node) => { strip.ref.current = node; viewportRef.current = node; }} dir="ltr" tabIndex={0} role="region" aria-label="Timeline entries, newest first" onKeyDown={(event) => { if (!window.matchMedia('(min-width: 701px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)').matches) strip.onKeyDown(event); }}>
+          <div className="timeline-track" ref={trackRef}>
+            <div className="timeline-progress" aria-hidden="true" />
+            <div className="timeline-start" aria-hidden="true"><span className="timeline-start-square" /><span className="timeline-start-label">NOW</span></div>
+            {timelineOrdered.map((entry, index) => (
+              <article className="timeline-entry" data-state={index === strip.active ? 'current' : index < strip.active ? 'reached' : 'upcoming'} key={`${entry.date}-${entry.title}`}>
+                <div className="timeline-entry-head">
+                  <div className="timeline-year">{entry.year}</div>
+                  <span className={`timeline-badge badge-${entry.badge.toLowerCase()}`}>{entry.badge}</span>
+                </div>
+                <div className="timeline-entry-body">
+                  <h3>{entry.title}</h3>
+                  <p className="timeline-role">{entry.role} <span>·</span> {entry.organization}</p>
+                  <p>{entry.description}</p>
+                </div>
+              </article>
+            ))}
+            <div className="timeline-end" aria-hidden="true"><span className="timeline-end-square" /><span className="timeline-end-label">{timelineOrdered[timelineOrdered.length - 1]?.year}</span></div>
+          </div>
+        </div>
+        <p className="sr-only" role="status">{strip.announcement}</p>
+        <div className="timeline-footer"><button className="timeline-cta" onClick={() => scrollToSection('contact', 'Contact')}>Start a conversation <ArrowUpRight /></button><span className="timeline-counter" data-timeline-counter aria-hidden="true">01 / {String(timelineOrdered.length).padStart(2, '0')}</span></div>
+      </div>
+    </section>
+  );
 }
 
 const certificationGroups = certificationCategoryOrder
@@ -1993,17 +1790,173 @@ const certificationGroups = certificationCategoryOrder
   }))
   .filter((group) => group.items.length > 0);
 
+const CREDENTIAL_PILE_SEED = 534;
+type CredentialPileLayout = { x: number; y: number; width: number; rotation: number; z: number };
+
+function createSeededRandom(seed: number) {
+  let value = seed >>> 0;
+  return () => {
+    let next = value += 0x6D2B79F5;
+    next = Math.imul(next ^ (next >>> 15), next | 1);
+    next ^= next + Math.imul(next ^ (next >>> 7), next | 61);
+    return ((next ^ (next >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function createCredentialPileLayout(aspects: number[], width: number, height: number): CredentialPileLayout[] {
+  const count = aspects.length;
+  if (!count) return [];
+  const random = createSeededRandom(CREDENTIAL_PILE_SEED);
+  const columns = Math.min(count, Math.max(2, Math.floor(Math.sqrt(count * 1.4 * (width / Math.max(height, 1))))));
+  const rows = Math.ceil(count / columns);
+  const slots = Array.from({ length: count }, (_, index) => ({ column: index % columns, row: Math.floor(index / columns) }));
+  for (let index = slots.length - 1; index > 0; index -= 1) {
+    const other = Math.floor(random() * (index + 1));
+    [slots[index], slots[other]] = [slots[other], slots[index]];
+  }
+  const zOrder = Array.from({ length: count }, (_, index) => index);
+  const zRandom = createSeededRandom(CREDENTIAL_PILE_SEED ^ 0x9E3779B9);
+  for (let index = zOrder.length - 1; index > 0; index -= 1) {
+    const other = Math.floor(zRandom() * (index + 1));
+    [zOrder[index], zOrder[other]] = [zOrder[other], zOrder[index]];
+  }
+  return slots.map((slot, index) => {
+    const cardWidth = 46.5 * (0.97 + 0.06 * random());
+    const rotation = (random() < 0.5 ? -1 : 1) * (2 + 12 * random());
+    const xStep = 100 / columns;
+    const yStep = 100 / rows;
+    let x = (slot.column + 0.5) * xStep + (random() - 0.5) * 0.8 * xStep;
+    let y = (slot.row + 0.5) * yStep + (random() - 0.5) * 0.8 * yStep;
+    const aspect = aspects[index];
+    const cardHeight = cardWidth * (width / Math.max(height, 1)) / aspect;
+    const angle = rotation * Math.PI / 180;
+    const halfX = (cardWidth * Math.abs(Math.cos(angle)) + cardHeight * Math.abs(Math.sin(angle))) / 2;
+    const halfY = (cardWidth * Math.abs(Math.sin(angle)) + cardHeight * Math.abs(Math.cos(angle))) / 2;
+    x = Math.max(halfX - 2, Math.min(100 - halfX + 2, x));
+    y = Math.max(halfY - 2, Math.min(100 - halfY + 2, y));
+    return { x, y, width: cardWidth, rotation, z: zOrder[index] + 1 };
+  });
+}
+
 function CertificationsSection() {
-  const [activeCert, setActiveCert] = useState<Certification | null>(null);
+  const [modalCert, setModalCert] = useState<Certification | null>(null);
+  const [selectedCertId, setSelectedCertId] = useState(() => certifications.find((cert) => cert.image)?.id ?? certifications[0]?.id ?? '');
+  const credentialButtonsRef = useRef(new Map<string, HTMLButtonElement>());
+  const pileButtonsRef = useRef(new Map<string, HTMLButtonElement>());
+  const listPanelRef = useRef<HTMLDivElement>(null);
+  const deskStageRef = useRef<HTMLDivElement>(null);
+  const [deskStageSize, setDeskStageSize] = useState({ width: 0, height: 0 });
+  const modalTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const swipeStartRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const suppressPileClickRef = useRef(false);
+  const credentialsInOrder = certificationGroups.flatMap((group) => group.items);
+  const filteredGroups = certificationGroups;
+  const filteredCredentials = credentialsInOrder;
+  const filteredImageCredentials = filteredCredentials.filter((cert) => cert.image);
+  const pileLayout = useMemo(() => createCredentialPileLayout(filteredImageCredentials.map((cert) => cert.issuer === 'Microsoft' ? 1650 / 1275 : 1938 / 1313), deskStageSize.width, deskStageSize.height), [filteredImageCredentials.length, filteredImageCredentials.map((cert) => cert.issuer).join('|'), deskStageSize.height, deskStageSize.width]);
+  const selectedCert = filteredCredentials.find((cert) => cert.id === selectedCertId) ?? filteredCredentials[0];
+  const selectedIndex = selectedCert ? filteredCredentials.findIndex((cert) => cert.id === selectedCert.id) : 0;
+  const isModalOpen = modalCert !== null;
+
+  useLayoutEffect(() => {
+    const stage = deskStageRef.current;
+    if (!stage) return undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      setDeskStageSize((current) => current.width === width && current.height === height ? current : { width, height });
+    });
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
-    if (!activeCert) return undefined;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setActiveCert(null); };
-    window.addEventListener('keydown', onKey);
+    if (!isModalOpen) return undefined;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prevOverflow; };
-  }, [activeCert]);
+    return () => { document.body.style.overflow = prevOverflow; };
+  }, [isModalOpen]);
+
+  const selectCert = (cert: Certification) => {
+    setSelectedCertId(cert.id);
+  };
+  const chooseRelative = (cert: Certification, direction: -1 | 1) => {
+    if (!filteredCredentials.length) return;
+    const index = filteredCredentials.findIndex((item) => item.id === cert.id);
+    const nextIndex = (index + direction + filteredCredentials.length) % filteredCredentials.length;
+    selectCert(filteredCredentials[nextIndex]);
+  };
+  const revealRowInList = (cert: Certification) => {
+    const panel = listPanelRef.current;
+    const row = credentialButtonsRef.current.get(cert.id);
+    if (!panel || !row) return;
+    const overflowY = window.getComputedStyle(panel).overflowY;
+    if ((overflowY !== 'auto' && overflowY !== 'scroll') || panel.scrollHeight <= panel.clientHeight) return;
+    const panelRect = panel.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    if (rowRect.top < panelRect.top) panel.scrollTop -= panelRect.top - rowRect.top;
+    else if (rowRect.bottom > panelRect.bottom) panel.scrollTop += rowRect.bottom - panelRect.bottom;
+  };
+  const focusCredentialRow = (cert: Certification) => {
+    credentialButtonsRef.current.get(cert.id)?.focus({ preventScroll: true });
+    revealRowInList(cert);
+  };
+  const handleCredentialKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, cert: Certification) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+    const index = filteredCredentials.findIndex((item) => item.id === cert.id);
+    const next = filteredCredentials[index + (event.key === 'ArrowDown' ? 1 : -1)];
+    if (!next) return;
+    event.preventDefault();
+    selectCert(next);
+    focusCredentialRow(next);
+  };
+  const handleCredentialRegionKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const direction: -1 | 1 = event.key === 'ArrowRight' ? 1 : -1;
+    const row = target.closest<HTMLButtonElement>('.credential-row-button');
+    const current = row
+      ? filteredCredentials.find((cert) => credentialButtonsRef.current.get(cert.id) === row)
+      : selectedCert;
+    if (!current) return;
+    event.preventDefault();
+    const index = filteredCredentials.findIndex((cert) => cert.id === current.id);
+    const next = filteredCredentials[(index + direction + filteredCredentials.length) % filteredCredentials.length];
+    selectCert(next);
+    if (row) focusCredentialRow(next);
+    else if (target.closest('.credentials-desk')) pileButtonsRef.current.get(next.id)?.focus({ preventScroll: true });
+  };
+  const openFullSize = (event: ReactMouseEvent<HTMLButtonElement>, cert: Certification) => {
+    modalTriggerRef.current = event.currentTarget;
+    setModalCert(cert);
+  };
+  const closeFullSize = () => {
+    setModalCert(null);
+    requestAnimationFrame(() => modalTriggerRef.current?.focus({ preventScroll: true }));
+  };
+  const navigateViewer = (direction: -1 | 1) => {
+    if (!modalCert || !filteredCredentials.length) return;
+    const index = filteredCredentials.findIndex((cert) => cert.id === modalCert.id);
+    const next = filteredCredentials[(index + direction + filteredCredentials.length) % filteredCredentials.length];
+    setModalCert(next);
+    setSelectedCertId(next.id);
+  };
+  const handleDeskPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') swipeStartRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  };
+  const handleDeskPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || start.id !== event.pointerId) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.abs(dx) < 40 || Math.abs(dx) <= Math.abs(dy) * 1.25) return;
+    if (!selectedCert) return;
+    suppressPileClickRef.current = true;
+    window.setTimeout(() => { suppressPileClickRef.current = false; }, 400);
+    chooseRelative(selectedCert, dx < 0 ? 1 : -1);
+  };
 
   return (
     <>
@@ -2013,66 +1966,150 @@ function CertificationsSection() {
             <h2 id="certifications-title">Industry<br /><em>credentials</em></h2>
             <div className="heading-side">
               <SectionLabel>Credentials</SectionLabel>
-              <p className="section-subheading">Japan-relevant first.<br />Evidence where available.</p>
             </div>
           </div>
-          <div className="credentials-index">
-            {certificationGroups.map((group) => (
-              <section className="credential-group" key={group.category} aria-labelledby={`credential-group-${categorySlug(group.category)}`}>
-                <div className="credential-group-head">
-                  <h3 id={`credential-group-${categorySlug(group.category)}`}>{group.category}</h3>
-                  <span className="credential-group-count">{String(group.items.length).padStart(2, '0')}</span>
-                </div>
-                <ul className="credential-list">
-                  {group.items.map((cert) => (
-                    <li className="credential-row" key={cert.id}>
-                      <div className="credential-main">
-                        <span className="credential-title">{cert.title}</span>
-                        <span className="credential-meta">
-                          {cert.issuer} <span aria-hidden="true">·</span> {formatCertDate(cert.date)}
-                          {cert.credentialId ? ` · ID ${cert.credentialId}` : ''}
-                        </span>
-                      </div>
-                      <div className="credential-evidence">
-                        {cert.status && <span className="credential-status">{cert.status}</span>}
-                        {cert.comingSoon && <span className="credential-coming-soon">Certificate Pending</span>}
-                        {cert.image && (
-                          <button type="button" className="credential-preview" onClick={() => setActiveCert(cert)} aria-haspopup="dialog">
-                            Preview
+          <div className="credentials-index" onKeyDown={handleCredentialRegionKeyDown}>
+            <div className="credentials-desk" role="group" aria-label="Certificate preview desk">
+              <div
+                className="credentials-desk-stage"
+                id="credentials-desk"
+                ref={deskStageRef}
+                onPointerDown={handleDeskPointerDown}
+                onPointerUp={handleDeskPointerUp}
+                onPointerCancel={() => { swipeStartRef.current = null; }}
+              >
+                {filteredImageCredentials.map((cert, index) => {
+                  const active = selectedCert?.id === cert.id;
+                  const layout = pileLayout[index] ?? { x: 50, y: 50, width: 46.5, rotation: 2, z: index + 1 };
+                  const imageDimensions = cert.issuer === 'Microsoft' ? { width: 1650, height: 1275 } : { width: 1938, height: 1313 };
+                  const activeScale = Math.min(0.88 / (layout.width / 100), 0.88 / (layout.width * (deskStageSize.width / Math.max(deskStageSize.height, 1)) / (imageDimensions.width / imageDimensions.height) / 100));
+                  return (
+                    <button
+                      type="button"
+                      key={cert.id}
+                      ref={(element) => { if (element) pileButtonsRef.current.set(cert.id, element); else pileButtonsRef.current.delete(cert.id); }}
+                      className={`credential-pile-card${active ? ' is-active' : ''}`}
+                      style={{
+                        left: active ? '50%' : `${layout.x}%`, top: active ? '50%' : `${layout.y}%`, width: `${layout.width}%`,
+                        zIndex: active ? filteredImageCredentials.length + 1 : layout.z,
+                        aspectRatio: `${imageDimensions.width} / ${imageDimensions.height}`,
+                        '--pile-rotation': `${layout.rotation}deg`, '--active-scale': activeScale,
+                      } as CSSProperties}
+                      aria-pressed={active}
+                      aria-label={active ? `Selected ${cert.title} certificate` : `Select ${cert.title} certificate for preview`}
+                      onClick={() => {
+                        if (suppressPileClickRef.current) { suppressPileClickRef.current = false; return; }
+                        selectCert(cert);
+                      }}
+                    >
+                      <img src={cert.image} alt={`${cert.title} certificate`} width={imageDimensions.width} height={imageDimensions.height} loading="lazy" decoding="async" draggable={false} />
+                    </button>
+                  );
+                })}
+                {!selectedCert?.image && <div className="credential-pending-placeholder" role="status">IT PASSPORT · PASSED · CERTIFICATE PENDING</div>}
+              </div>
+              <div className="credentials-desk-bar">
+                <p className="credentials-desk-caption">{selectedCert?.title} <span aria-hidden="true">·</span> {selectedCert?.issuer} <span aria-hidden="true">·</span> {selectedCert && formatCertDate(selectedCert.date)}{selectedCert?.credentialId ? ` · ID ${selectedCert.credentialId}` : ''}</p>
+                <button
+                  type="button"
+                  className={`credentials-full-size${selectedCert?.image ? '' : ' is-pending'}`}
+                  onClick={(event) => { if (selectedCert?.image) openFullSize(event, selectedCert); }}
+                  aria-haspopup={selectedCert?.image ? 'dialog' : undefined}
+                  aria-label={selectedCert?.image ? 'Open full size' : 'Certificate pending'}
+                  aria-disabled={!selectedCert?.image}
+                  title={selectedCert?.image ? 'Open full size' : undefined}
+                >
+                  {selectedCert?.image ? <svg className="credential-expand-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M8 3H3v5m0-5 7 7m6-7h5v5m0-5-7 7m7 8v5h-5m5 0-7-7m-6 7H3v-5m0 5 7-7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" /></svg> : 'Certificate pending'}
+                </button>
+                <span className="credential-counter" aria-live="polite">{String(selectedIndex + 1).padStart(2, '0')} / {String(filteredCredentials.length).padStart(2, '0')}</span>
+              </div>
+            </div>
+            <div className="credential-list-panel" role="group" aria-label="Credentials list" ref={listPanelRef}>
+              {filteredGroups.map((group) => (
+                <section className="credential-group" key={group.category} aria-labelledby={`credential-group-${categorySlug(group.category)}`}>
+                  <div className="credential-group-head">
+                    <h3 id={`credential-group-${categorySlug(group.category)}`}>{group.category}</h3>
+                    <span className="credential-group-count">{String(group.items.length).padStart(2, '0')}</span>
+                  </div>
+                  <ul className="credential-list">
+                    {group.items.map((cert) => {
+                      const active = selectedCert?.id === cert.id;
+                      return (
+                        <li className="credential-row" key={cert.id}>
+                          <button
+                            ref={(element) => { if (element) credentialButtonsRef.current.set(cert.id, element); else credentialButtonsRef.current.delete(cert.id); }}
+                            type="button"
+                            className={`credential-row-button${active ? ' is-active' : ''}`}
+                            aria-pressed={active}
+                            aria-controls="credentials-desk"
+                            onClick={() => selectCert(cert)}
+                            onKeyDown={(event) => handleCredentialKeyDown(event, cert)}
+                          >
+                            <span className="credential-row-number">{String(filteredCredentials.findIndex((item) => item.id === cert.id) + 1).padStart(2, '0')}</span>
+                            <span className="credential-row-copy">
+                              <span className="credential-row-title">{cert.title}</span>
+                              <span className="credential-row-meta"><span className="credential-issuer">{cert.issuer}</span><time dateTime={cert.date}>{formatCertDate(cert.date)}</time>{cert.credentialId && <span className="credential-id">ID {cert.credentialId}</span>}{cert.comingSoon && <span className="credential-row-pending">{cert.status} · Pending</span>}</span>
+                            </span>
                           </button>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))}
+            </div>
           </div>
         </div>
       </section>
-      {activeCert && <CertModal cert={activeCert} close={() => setActiveCert(null)} />}
+      {modalCert && <CertModal cert={modalCert} certificates={filteredCredentials} onNavigate={(direction) => navigateViewer(direction)} close={closeFullSize} />}
     </>
   );
 }
 
-function CertModal({ cert, close }: { cert: Certification; close: () => void }) {
+function CertModal({ cert, certificates: viewerCertificates, onNavigate, close }: { cert: Certification; certificates: Certification[]; onNavigate: (direction: -1 | 1) => void; close: () => void }) {
   const titleId = useId();
+  const dialogRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     closeButtonRef.current?.focus();
   }, []);
+  useEffect(() => { setFailed(false); }, [cert.id]);
+  const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      onNavigate(event.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = dialogRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])');
+    if (!focusable?.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   return (
-    <div className="inspection-backdrop cert-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }} onWheel={(event) => event.stopPropagation()}>
-      <section className="inspection-dialog cert-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="inspection-chrome">
+    <div className="dialog-backdrop cert-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }} onWheel={(event) => event.stopPropagation()}>
+      <section ref={dialogRef} className="dialog cert-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={handleDialogKeyDown}>
+        <div className="dialog-chrome">
           <span className="palette-lights" aria-hidden="true"><i /><i /><i /></span>
           <span>CREDENTIAL / {cert.issuer}</span>
-          <button ref={closeButtonRef} className="inspection-close" onClick={close}><span aria-hidden="true">×</span><span className="sr-only">Close certificate dialog</span></button>
+          <button ref={closeButtonRef} className="dialog-close" onClick={close}><span aria-hidden="true">×</span><span className="sr-only">Close certificate dialog</span></button>
         </div>
-        <div className="inspection-content cert-content">
+        <div className="dialog-content cert-content">
           <h2 id={titleId}>{cert.title}</h2>
           <dl className="cert-meta">
             <div><dt>Issuer</dt><dd>{cert.issuer}</dd></div>
@@ -2088,7 +2125,8 @@ function CertModal({ cert, close }: { cert: Certification; close: () => void }) 
             <img className="cert-image no-copy-img" src={cert.image} alt={`${cert.title} certificate`} loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
           )}
           <div className="cert-actions">
-            <button className="inspection-action" onClick={close}>Close credential <span aria-hidden="true">↗</span></button>
+            <span className="credential-counter">{String(viewerCertificates.findIndex((item) => item.id === cert.id) + 1).padStart(2, '0')} / {String(viewerCertificates.length).padStart(2, '0')}</span>
+            <button className="dialog-action" onClick={close}>Close credential <span aria-hidden="true">↗</span></button>
           </div>
         </div>
       </section>
@@ -2096,32 +2134,10 @@ function CertModal({ cert, close }: { cert: Certification; close: () => void }) 
   );
 }
 
-function InspectionModal({ project, close, openCaseStudy }: { project: Project; close: () => void; openCaseStudy: (project: Project) => void }) {
-  const titleId = useId();
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    // preventScroll: focusing must never move the page under a pinned deck.
-    closeButtonRef.current?.focus({ preventScroll: true });
-    // Layout-neutral lock: html already reserves the scrollbar gutter
-    // (scrollbar-gutter: stable), so hiding overflow shifts neither content
-    // nor scroll position. Cleanup is the single restore funnel for every
-    // close path, including unmount. No refresh() here: remeasuring while
-    // locked would bake wrong pin geometry; one update() re-syncs state.
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      ScrollTrigger.update();
-    };
-  }, []);
-
-  return <div className="inspection-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }} onWheel={(event) => event.stopPropagation()}><section className="inspection-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}><div className="inspection-chrome"><span className="palette-lights" aria-hidden="true"><i /><i /><i /></span><span>CASE FILE / {project.number}</span><button ref={closeButtonRef} className="inspection-close" onClick={close}><span aria-hidden="true">×</span><span className="sr-only">Close inspection dialog</span></button></div><div className="inspection-content"><StatusBadge status={project.status} /><h2 id={titleId}>{project.title}</h2>{project.subtitle && <p className="inspection-subtitle">{project.subtitle}</p>}<div className="inspection-meta"><span>Role</span><p>{project.role} · {project.year}</p></div>{project.outcome && <div className="inspection-meta"><span>Outcome</span><p>{project.outcome}</p></div>}{project.stack.length > 0 && <div className="inspection-meta"><span>Stack</span><p>{project.stack.join(' / ')}</p></div>}{project.details.length > 0 && <ul className="inspection-details">{project.details.map((detail) => <li key={detail}>{detail}</li>)}</ul>}<div className="inspection-actions">{project.caseStudy && <button className="inspection-action" onClick={() => openCaseStudy(project)}>Read full case study <span aria-hidden="true">↗</span></button>}<button className="inspection-action" onClick={close}>Close case file <span aria-hidden="true">↗</span></button></div></div></section></div>;
-}
-
-function CaseStudyPage({ project, nextProject, onHome, onBack, onOpenProject }: { project: Project & { caseStudy: ProjectCaseStudy }; nextProject: (Project & { caseStudy: ProjectCaseStudy }) | null; onHome: () => void; onBack: () => void; onOpenProject: (project: Project) => void }) {
+function CaseStudyPage({ project, nextProject, onHome, onBack, onOpen }: { project: Project & { caseStudy?: ProjectCaseStudy }; nextProject: Project | null; onHome: () => void; onBack: () => void; onOpen: (project: Project) => void }) {
   const titleId = useId();
   const study = project.caseStudy;
+  const hasStudy = !!study;
   return (
     <main className="case-study" aria-labelledby={titleId}>
       <div className="container">
@@ -2144,17 +2160,23 @@ function CaseStudyPage({ project, nextProject, onHome, onBack, onOpenProject }: 
               <div><dt>Outcome</dt><dd>{project.outcome}</dd></div>
             </dl>
           </header>
-          <div className="case-body">
-            <section className="case-section"><h2>Context</h2><p>{study.context}</p></section>
-            <section className="case-section"><h2>Constraints</h2><ul>{study.constraints.map((item) => <li key={item}>{item}</li>)}</ul></section>
-            <section className="case-section"><h2>Approach</h2><ul>{study.approach.map((item) => <li key={item}>{item}</li>)}</ul></section>
-            <section className="case-section"><h2>Decisions</h2><ul>{study.decisions.map((item) => <li key={item}>{item}</li>)}</ul></section>
-            <section className="case-section"><h2>Outcome</h2><p>{project.outcome}</p></section>
-            <section className="case-section"><h2>Evidence</h2><p>{study.evidence}</p></section>
-          </div>
+          {hasStudy ? (
+            <div className="case-body">
+              <section className="case-section"><h2>Context</h2><p>{study.context}</p></section>
+              <section className="case-section"><h2>Constraints</h2><ul>{study.constraints.map((item) => <li key={item}>{item}</li>)}</ul></section>
+              <section className="case-section"><h2>Approach</h2><ul>{study.approach.map((item) => <li key={item}>{item}</li>)}</ul></section>
+              <section className="case-section"><h2>Decisions</h2><ul>{study.decisions.map((item) => <li key={item}>{item}</li>)}</ul></section>
+              <section className="case-section"><h2>Outcome</h2><p>{project.outcome}</p></section>
+              <section className="case-section"><h2>Evidence</h2><p>{study.evidence}</p></section>
+            </div>
+          ) : (
+            <div className="case-body case-body-summary">
+              <section className="case-section"><h2>Overview</h2>{project.details.length > 0 ? project.details.map((d, i) => <p key={i}>{d}</p>) : <p>{project.outcome}</p>}</section>
+            </div>
+          )}
           <footer className="case-footer">
             <a href="/#projects" onClick={(event) => { event.preventDefault(); onBack(); }}>← All projects</a>
-            {nextProject && <a href={`/projects/${nextProject.id}`} onClick={(event) => { event.preventDefault(); onOpenProject(nextProject); }}>Next: {nextProject.title} <span aria-hidden="true">→</span></a>}
+            {nextProject && <a href={`/projects/${nextProject.id}`} onClick={(event) => { event.preventDefault(); onOpen(nextProject); }}>Next: {nextProject.title} <span aria-hidden="true">→</span></a>}
           </footer>
         </article>
       </div>
